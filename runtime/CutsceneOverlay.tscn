@@ -1,0 +1,56 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://Cutscenes/Runtime/CutsceneOverlay.gd" id="1_ov"]
+
+[node name="CutsceneOverlay" type="CanvasLayer"]
+process_mode = 3
+layer = 90
+script = ExtResource("1_ov")
+
+[node name="InputFirewall" type="Control" parent="."]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="SubViewportContainer" type="SubViewportContainer" parent="."]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+mouse_filter = 2
+stretch = true
+
+[node name="SubViewport" type="SubViewport" parent="SubViewportContainer"]
+own_world_3d = true
+handle_input_locally = false
+msaa_3d = 0
+size = Vector2i(1280, 720)
+render_target_update_mode = 4
+
+[node name="SkipBar" type="HBoxContainer" parent="."]
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -260.0
+offset_top = -68.0
+offset_right = -24.0
+offset_bottom = -20.0
+grow_horizontal = 0
+grow_vertical = 0
+theme_override_constants/separation = 10
+
+[node name="HoldProgress" type="ProgressBar" parent="SkipBar"]
+custom_minimum_size = Vector2(96, 12)
+layout_mode = 2
+size_flags_vertical = 4
+show_percentage = false
+
+[node name="SkipButton" type="Button" parent="SkipBar"]
+layout_mode = 2
+text = "Skip Cutscene"

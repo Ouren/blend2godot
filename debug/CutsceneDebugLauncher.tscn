@@ -1,0 +1,76 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://Cutscenes/Debug/CutsceneDebugLauncher.gd" id="1_dbg"]
+[ext_resource type="PackedScene" path="res://Cutscenes/Runtime/CutsceneOverlay.tscn" id="2_ov"]
+
+[node name="CutsceneDebugLauncher" type="Control"]
+layout_mode = 3
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_dbg")
+
+[node name="StandaloneStage" type="Node3D" parent="."]
+
+[node name="Sidebar" type="PanelContainer" parent="."]
+layout_mode = 0
+offset_left = 16.0
+offset_top = 16.0
+offset_right = 276.0
+offset_bottom = 440.0
+
+[node name="Margin" type="MarginContainer" parent="Sidebar"]
+layout_mode = 2
+theme_override_constants/margin_left = 12
+theme_override_constants/margin_top = 12
+theme_override_constants/margin_right = 12
+theme_override_constants/margin_bottom = 12
+
+[node name="VBox" type="VBoxContainer" parent="Sidebar/Margin"]
+layout_mode = 2
+theme_override_constants/separation = 8
+
+[node name="Title" type="Label" parent="Sidebar/Margin/VBox"]
+layout_mode = 2
+text = "Cutscene Launcher"
+
+[node name="CutsceneList" type="VBoxContainer" parent="Sidebar/Margin/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 4
+
+[node name="OverlayToggle" type="CheckButton" parent="Sidebar/Margin/VBox"]
+layout_mode = 2
+button_pressed = true
+text = "Test via CutsceneOverlay"
+
+[node name="Controls" type="HBoxContainer" parent="Sidebar/Margin/VBox"]
+layout_mode = 2
+theme_override_constants/separation = 6
+
+[node name="PlayPauseBtn" type="Button" parent="Sidebar/Margin/VBox/Controls"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Pause"
+
+[node name="RestartBtn" type="Button" parent="Sidebar/Margin/VBox/Controls"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Restart"
+
+[node name="StopBtn" type="Button" parent="Sidebar/Margin/VBox/Controls"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Stop"
+
+[node name="ScrubSlider" type="HSlider" parent="Sidebar/Margin/VBox"]
+layout_mode = 2
+step = 0.033
+
+[node name="StatsLabel" type="Label" parent="Sidebar/Margin/VBox"]
+layout_mode = 2
+text = "Idle"
+
+[node name="CutsceneOverlay" parent="." instance=ExtResource("2_ov")]
+visible = false

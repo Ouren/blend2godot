@@ -1,0 +1,160 @@
+{
+  "fog_material_patterns": [
+    "DistanceFog"
+  ],
+  "sky_baked_prefix": "TEX_Sky_Baked_",
+  "fade_materials": [
+    "White",
+    "Dark_Fade"
+  ],
+  "flash_fade_materials": [
+    "White"
+  ],
+  "exact_or_prefix_rules": [
+    {
+      "match": "mat_startswith",
+      "pattern": "MAT_ENV_Sky",
+      "alt_node_equals": "Sky",
+      "kind": "sky"
+    },
+    {
+      "match": "mat_equals",
+      "pattern": "MAT_ENV_Ocean",
+      "alt_node_equals": "Ocean",
+      "kind": "toon_ocean",
+      "render_priority": -2,
+      "foam_tile_meters": 3.6,
+      "deep_tile_meters": 90.0,
+      "presets": {
+        "day": {
+          "base": [0.0684, 0.5518, 1.0, 1.0],
+          "deep": [0.0, 0.4022, 0.9255, 1.0],
+          "foam": [0.0430, 0.6252, 1.0, 1.0],
+          "wave_speed": 0.01,
+          "topdown_darken": 0.52
+        },
+        "night": {
+          "base": [0.078, 0.112, 0.165, 1.0],
+          "deep": [0.048, 0.072, 0.112, 1.0],
+          "foam": [0.110, 0.155, 0.215, 1.0],
+          "wave_speed": 0.05
+        }
+      }
+    },
+    {
+      "match": "mat_equals",
+      "pattern": "Clouds",
+      "kind": "cloud_shader",
+      "noise1_scale": [1.5, 6.0],
+      "noise2_scale": [3.5, 14.0],
+      "noise1_pan_speed": [0.004, 0.001],
+      "noise2_pan_speed": [0.008, -0.001],
+      "cloud_threshold": 0.32,
+      "cloud_smoothness": 0.10,
+      "shadow_offset": [-0.012, 0.010],
+      "shadow_color": [0.18, 0.35, 0.55, 0.35],
+      "color_a": [0.70, 0.90, 0.98, 1.0],
+      "color_b": [0.94, 0.98, 1.0, 1.0],
+      "opacity": 0.65
+    },
+    {
+      "match": "mat_contains",
+      "pattern": "DistanceFog",
+      "kind": "vfx",
+      "use_meta_fade_color": false,
+      "uv_grad_alpha": 1.0,
+      "color_a": [0.76, 0.92, 1.0, 1.0],
+      "color_b": [0.88, 0.97, 1.0, 1.0],
+      "fresnel_strength": 0.0,
+      "dissolve_cutoff": -0.2,
+      "opacity": 0.16,
+      "additive_mix": 0.0
+    },
+    {
+      "match": "mat_startswith",
+      "pattern": "TEX_Shadow",
+      "alt_node_equals": "Shadow",
+      "kind": "alpha_shadow",
+      "texture": "res://Cutscenes/Textures/TEX_Shadow.png",
+      "repeat": false,
+      "albedo_color": [1.0, 1.0, 1.0, 0.78]
+    }
+  ],
+  "vfx_overrides": [
+    {
+      "pattern": "Explosion",
+      "use_blend_emission": true,
+      "use_noise_tex": 1.0,
+      "noise": "perlin",
+      "noise_contrast": 1.0,
+      "dissolve_cutoff": -0.20,
+      "dissolve_softness": 0.16,
+      "color_a": [1.0, 0.72, 0.36, 1.0],
+      "color_b": [1.0, 0.98, 0.84, 1.0],
+      "noise_scale": [0.55, 6.5],
+      "front_only": 1.0,
+      "emission_boost": 1.0,
+      "opacity": 0.98
+    },
+    {
+      "pattern": "Sphere_Impact",
+      "use_blend_emission": true,
+      "color_a": [1.0, 0.96, 0.80, 1.0],
+      "color_b": [1.0, 0.99, 0.92, 1.0],
+      "use_noise_tex": 0.0,
+      "front_only": 1.0,
+      "fresnel_power": 1.8,
+      "fresnel_base_alpha": 0.45,
+      "fresnel_strength": 1.45,
+      "emission_boost": 1.0,
+      "opacity": 0.72,
+      "opacity_scale": 2.4
+    }
+  ],
+  "texture_fallbacks": [],
+  "enemy_catalog": {
+    "grassman": {
+      "actor_scene": "res://Cutscenes/Actors/cutscene_actor_grassman.tscn",
+      "morph_mesh": "Enemy_Rig/Skeleton3D/GrassMan_MESH",
+      "default_variant": "Green",
+      "atlas_row": 0,
+      "variant_atlas": "res://Cutscenes/Textures/TEX_GrassMan_Atlas.png",
+      "match_keywords": ["grassman", "grass"],
+      "variants": [
+        { "name": "Green", "texture": "res://Assets/Models/Enemies/Textures/TEX_GrassMan_Green.png" },
+        { "name": "Orange", "texture": "res://Assets/Models/Enemies/Textures/TEX_GrassMan_Orange.png" },
+        { "name": "Yellow", "texture": "res://Assets/Models/Enemies/Textures/TEX_GrassMan_Yellow.png" },
+        { "name": "Dark", "texture": "res://Assets/Models/Enemies/Textures/TEX_GrassMan_Dark.png" }
+      ]
+    }
+  },
+  "tato_forms": {
+    "body_textures": {
+      "Base": "res://Assets/Models/Player/Tato/Textures/TEX_Tato_Body.png"
+    },
+    "face_textures": {
+      "Base": "res://Assets/Models/Player/Tato/Textures/TEX_Tato_Face.png"
+    },
+    "morph_targets": []
+  },
+  "shader_registry": {
+    "toon": { "path": "res://Cutscenes/Shaders/cutscene_toon.gdshader", "required_textures": [] },
+    "vfx": { "path": "res://Cutscenes/Shaders/cutscene_vfx_uber.gdshader", "required_textures": [] },
+    "multimesh": { "path": "res://Cutscenes/Shaders/cutscene_multimesh_fx.gdshader", "required_textures": [] },
+    "impostor": { "path": "res://Cutscenes/Shaders/cutscene_impostor_fx.gdshader", "required_textures": [] },
+    "sky": { "path": "res://Cutscenes/Shaders/cutscene_sky_blender.gdshader", "required_textures": [] },
+    "planet": { "path": "res://Cutscenes/Shaders/cutscene_planet_blender.gdshader", "required_textures": [] },
+    "portal": { "path": "res://Cutscenes/Shaders/cutscene_portal_blender.gdshader", "required_textures": [] },
+    "space": { "path": "res://Cutscenes/Shaders/cutscene_space_blender.gdshader", "required_textures": [] },
+    "toon_water": {
+      "path": "res://Cutscenes/Shaders/cutscene_toon_water.gdshader",
+      "required_textures": ["water_texture", "deep_water_texture", "wave_displacement_map"]
+    },
+    "cloud": {
+      "path": "res://Cutscenes/Shaders/cutscene_cloud_shader.gdshader",
+      "required_textures": ["noise_texture1", "noise_texture2"]
+    }
+  },
+  "crowd_tints": {},
+  "crowd_haze": {}
+}

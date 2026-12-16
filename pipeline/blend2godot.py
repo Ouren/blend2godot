@@ -54,8 +54,10 @@ from pipeline_config import (  # noqa: E402
     STAGING_ROOT,
     TEST_RUNTIME_SCRIPT,
     godot_env,
+    get_supported_sky_cids,
     load_catalog_ids,
     load_manifests,
+    load_material_rules,
     props_glb_path,
     qa_sheet_path,
     ref_frames_dir,
@@ -67,12 +69,6 @@ from pipeline_config import (  # noqa: E402
 MAX_WEB_PCK_DELTA_MB = 10.0
 MAX_TSCN_BYTES = 102400
 FORBIDDEN_VIDEO_PATTERNS = ("VideoStreamPlayer", ".mp4", ".ogv", ".webm")
-REMOVED_DUPLICATE_TEXTURES = (
-    "TEX_Tato_Body_Hyper",
-    "noise_perlin_256",
-    "noise_voronoi_256",
-    "Puffy_Sky-Blue_04",
-)
 ALLOWED_GIT_PREFIXES = ("Cutscenes/", "Tools/", "export_presets.cfg")
 
 
@@ -154,7 +150,7 @@ def clear_stale_imported_animlibs(cid: str) -> int:
     if not os.path.isdir(IMPORTED_DIR):
         return 0
     removed = 0
-    for pattern in (f"{cid}_*_Anim.glb-*", f"{cid}_Tato_Anim.glb-*", f"{cid}_Enemy_Anim.glb-*"):
+    for pattern in (f"{cid}_*_Anim.glb-*",):
         for p in glob.glob(os.path.join(IMPORTED_DIR, pattern)):
             try:
                 os.remove(p)
@@ -251,6 +247,7 @@ def cmd_doctor():
     except Exception as e:
         record("manifests.json", False, str(e))
 
+    rules = {}
     try:
         with open(MATERIAL_RULES_PATH, "r", encoding="utf-8") as rf:
             rules = json.load(rf)
@@ -278,14 +275,18 @@ def cmd_doctor():
     mf_ids = list(manifests.keys())
     record("CutsceneCatalog sync", cat_ids == mf_ids, f"catalog={cat_ids} vs manifests={mf_ids}")
 
-    # 5c. Baked impostor atlas, quad, and shader exist
-    imp_req = (
-        os.path.join(REPO_ROOT, "Cutscenes", "Textures", "TEX_Enemy_Impostor_Atlas.png"),
-        os.path.join(REPO_ROOT, "Cutscenes", "Actors", "Meshes", "enemy_impostor_quad.res"),
-        os.path.join(REPO_ROOT, "Cutscenes", "Shaders", "cutscene_impostor_fx.gdshader"),
-    )
-    missing_imp = [os.path.relpath(p, REPO_ROOT) for p in imp_req if not os.path.isfile(p)]
-    record("Enemy impostor assets", len(missing_imp) == 0, "all 3 present" if not missing_imp else f"missing={missing_imp}")
+    # 5c. Baked impostor atlas, quad, and shader exist when enemy_catalog is configured
+    enemy_cat = rules.get("enemy_catalog", {}) if isinstance(rules, dict) else {}
+    if enemy_cat:
+        imp_req = (
+            os.path.join(REPO_ROOT, "Cutscenes", "Textures", "TEX_Enemy_Impostor_Atlas.png"),
+            os.path.join(REPO_ROOT, "Cutscenes", "Actors", "Meshes", "enemy_impostor_quad.res"),
+            os.path.join(REPO_ROOT, "Cutscenes", "Shaders", "cutscene_impostor_fx.gdshader"),
+        )
+        missing_imp = [os.path.relpath(p, REPO_ROOT) for p in imp_req if not os.path.isfile(p)]
+        record("Enemy impostor assets", len(missing_imp) == 0, "all 3 present" if not missing_imp else f"missing={missing_imp}")
+    else:
+        record("Enemy impostor assets", True, "skipped (no enemy_catalog entries)")
 
     # 6. Writable staging root
     try:
@@ -597,6 +598,8 @@ def cmd_profile(cids: list, check: bool = False):
 def cmd_audit(verbose: bool = False):
     print("=== CUTSCENE PIPELINE AUDIT ===")
     manifests = load_manifests()
+    rules = load_material_rules()
+    forbidden_tokens = [str(t) for t in rules.get("forbidden_scene_tokens", []) if str(t)]
 
     # 1. Zero-orphan check + Props/Textures summary
     _check_orphans()
@@ -611,13 +614,13 @@ def cmd_audit(verbose: bool = False):
         sz = os.path.getsize(p)
         txt = open(p, "r", encoding="utf-8").read()
         arr_cnt = len(re.findall(r'\[sub_resource type="ArrayMesh"', txt))
-        stale = [tok for tok in REMOVED_DUPLICATE_TEXTURES if tok in txt]
+        stale = [tok for tok in forbidden_tokens if tok in txt]
         if sz > MAX_TSCN_BYTES:
             scene_errors.append(f"{cid}.tscn exceeds {MAX_TSCN_BYTES} B: {sz} B")
         if arr_cnt > 0:
             scene_errors.append(f"{cid}.tscn has {arr_cnt} inline ArrayMesh blocks")
         if stale:
-            scene_errors.append(f"{cid}.tscn references removed textures: {stale}")
+            scene_errors.append(f"{cid}.tscn references forbidden tokens: {stale}")
         print(f"  {cid:<18} .tscn={sz:6d} B (inline_ArrayMesh={arr_cnt}, stale_tex={len(stale)})")
     if scene_errors:
         raise SystemExit("SCENE BUDGET CHECK FAIL:\n  " + "\n  ".join(scene_errors))
@@ -809,7 +812,10 @@ def main():
     elif args.cmd == "verify-web":
         cmd_verify_web(verbose=args.verbose)
     elif args.cmd == "bake-skies":
-        cids = resolve_cutscene_ids(args.target, args.all, manifests)
+        if args.all:
+            cids = get_supported_sky_cids(manifests, load_material_rules())
+        else:
+            cids = resolve_cutscene_ids(args.target, False, manifests)
         cmd_bake_skies(cids, force=args.force)
 
 

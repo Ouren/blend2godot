@@ -46,7 +46,7 @@ float fbm3(vec3 p) {
 }
 
 vec3 planet_ramp(float t) {
-	// Calibrated Milestone_04 Planet ocean/continent ramp (linear RGB matching Standard MP4 cerulean/cyan Earth)
+	// Calibrated Planet ocean/continent ramp (linear RGB)
 	vec3 c0 = vec3(0.08, 0.44, 0.88);
 	vec3 c1 = vec3(0.12, 0.52, 0.92);
 	vec3 c2 = vec3(0.18, 0.60, 0.94);

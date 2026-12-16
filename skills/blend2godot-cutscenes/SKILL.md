@@ -23,7 +23,7 @@ Convert authored `.blend` timelines into deterministic, video-free `CutsceneCont
    - Record exact object names, active/excluded collections, canonical rig bone parity (`>= 0.90`), camera cuts/FOVs, light energies, morph targets, and unpacked missing image paths before authoring config. Criterion: every armature, GeoNodes parent, camera, and missing external texture is accounted for.
 
 3. **Configure manifests, material rules, and catalog**:
-   - Edit `Tools/CutscenePipeline/manifests.json` (`blend`, `mp4`, `fps`, `frame_start`, `frame_end`, `exclude_collections`, `actors`, `fade_objects`), `material_rules.json`, and `Cutscenes/Runtime/CutsceneCatalog.gd`.
+   - Edit `Tools/CutscenePipeline/manifests.json` (`blend`, `mp4`, `fps`, `frame_start`, `frame_end`, `exclude_collections`, `actors`, `fade_objects`, optional `sky_bake`), `material_rules.json` (`rig_catalog`, `enemy_catalog`, `shared_textures`, `repo_mesh_replacements`, `crowd_lod_specs`), and `Cutscenes/Runtime/CutsceneCatalog.gd`.
    - Reuse existing repository `.glb` character rigs, environment meshes, noise/water textures, and `SFX` streams; assign custom animations via 60 FPS anim-only `<id>_<rig>_Anim.glb` `AnimationLibrary` sidecars.
    - Generate per-species 2×2 variant atlases when batching multi-color enemy crowds (`python Tools/CutscenePipeline/bake_enemy_atlases.py`), then run Godot `--import`.
 
@@ -40,7 +40,7 @@ Convert authored `.blend` timelines into deterministic, video-free `CutsceneCont
 - Omit `class_name` from `Tools/CutscenePipeline/*.gd` (only `pipeline_paths.gd` declares one) and keep `Cutscenes/Runtime/` free of `res://Tools/` references so exported builds work when `Tools/*` is excluded.
 - Replace any `return;` inside `.gdshader` `fragment()` with `if / else` blocks (forbidden in Godot Shading Language).
 - Invoke Godot CLI scripts via `pipeline_config.godot_env()` on Windows to prevent user-dir permission crashes (`0xC0000005`).
-- Run `extract_cutscene.py` (`convert`) directly from `.blend` files rather than guessing camera shifts, FOVs, `Principled BSDF` emission strengths, or `ColorRamp` stops from thumbnails.
+- Run `export_cutscene.py` (`convert`) directly from `.blend` files rather than guessing camera shifts, FOVs, `Principled BSDF` emission strengths, or `ColorRamp` stops from thumbnails.
 
 ## Disclosed Technical References
 

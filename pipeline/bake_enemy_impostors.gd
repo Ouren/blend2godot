@@ -8,7 +8,6 @@ const PipelinePaths = preload("res://Tools/CutscenePipeline/pipeline_paths.gd")
 
 const CELL_SIZE := 128
 const ATLAS_COLS := 4
-const ATLAS_ROWS := 3
 const ATLAS_OUT_PATH := "res://Cutscenes/Textures/TEX_Enemy_Impostor_Atlas.png"
 const QUAD_OUT_PATH := "res://Cutscenes/Actors/Meshes/enemy_impostor_quad.res"
 
@@ -76,10 +75,12 @@ func _bake() -> void:
 	imp_profile.rim_strength = 0.18
 	imp_profile.rim_ior = 0.94
 
-	var atlas := Image.create(CELL_SIZE * ATLAS_COLS, CELL_SIZE * ATLAS_ROWS, false, Image.FORMAT_RGBA8)
+	var rules := CutsceneMaterialCompiler.load_rules()
+	var atlas_rows := CutsceneMaterialCompiler.get_impostor_atlas_rows(rules)
+	var atlas := Image.create(CELL_SIZE * ATLAS_COLS, CELL_SIZE * atlas_rows, false, Image.FORMAT_RGBA8)
 	atlas.fill(Color(0.0, 0.0, 0.0, 0.0))
 
-	var variants := CutsceneMaterialCompiler.get_impostor_variants(CutsceneMaterialCompiler.load_rules())
+	var variants := CutsceneMaterialCompiler.get_impostor_variants(rules)
 	for idx in variants.size():
 		var item: Dictionary = variants[idx]
 		var col := idx % ATLAS_COLS
@@ -103,7 +104,7 @@ func _bake() -> void:
 			printerr("IMPOSTOR BAKE ERROR: Missing mesh for ", kind, " col=", col)
 			quit(1)
 			return
-		var tex_path := CutsceneShadingScript.get_enemy_texture_path(kind, str(item["variant"]))
+		var tex_path := str(item.get("texture", ""))
 		var mat := CutsceneShadingScript.make_toon_material(tex_path, imp_profile, CutsceneShadingScript.DEFAULT_RIM_COLOR, false, toon_shader)
 		mi.set_surface_override_material(0, mat)
 

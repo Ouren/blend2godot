@@ -1,6 +1,6 @@
 """
 Shared path, binary discovery, and environment configuration for the
-IncrementalFighterZ Blender -> Godot cutscene pipeline.
+blend2godot Blender -> Godot cutscene pipeline.
 
 Resolution order for each configurable setting:
   1. Environment variable (CUTSCENE_DATA_DIR, CUTSCENE_STAGING_DIR, BLENDER_EXE,
@@ -148,6 +148,108 @@ def load_manifests() -> dict:
     """Load the canonical cutscene manifests dictionary from manifests.json."""
     with open(MANIFEST_PATH, "r", encoding="utf-8") as f:
         return json.load(f)
+
+
+def load_material_rules(path: str = MATERIAL_RULES_PATH) -> dict:
+    """Load material_rules.json if present, else return an empty dict."""
+    if not path or not os.path.isfile(path):
+        return {}
+    with open(path, "r", encoding="utf-8") as f:
+        data = json.load(f)
+    return data if isinstance(data, dict) else {}
+
+
+def res_to_abs(res_path: str, repo_root: str = REPO_ROOT) -> str:
+    """Convert a Godot res:// path to an absolute OS path under repo_root."""
+    if res_path.startswith("res://"):
+        return os.path.join(repo_root, res_path[len("res://"):].replace("/", os.sep))
+    return res_path
+
+
+def get_rig_catalog(rules: dict) -> dict:
+    """Return normalized rig_catalog entries from material rules."""
+    raw = (rules or {}).get("rig_catalog", {})
+    if not isinstance(raw, dict):
+        return {}
+    out = {}
+    for rig_kind, spec in raw.items():
+        if not isinstance(spec, dict):
+            continue
+        role = str(spec.get("role", "enemy" if rig_kind == "enemy" else "hero"))
+        entry = dict(spec)
+        entry.setdefault("role", role)
+        entry.setdefault("title", str(rig_kind).capitalize())
+        entry.setdefault("model_glb", "")
+        entry.setdefault("anim_glb", "")
+        entry.setdefault("actor_scene", "")
+        entry.setdefault("skeleton_path", "Skeleton3D")
+        entry.setdefault("mesh_prefixes", [])
+        entry.setdefault("body_mesh_keywords", ["Body_MESH", "Hair_MESH"])
+        entry.setdefault("swap_mesh_names", [])
+        entry.setdefault("energy_mesh_keywords", [])
+        entry.setdefault("unshaded_override_mesh", "")
+        entry.setdefault("morph_targets", [])
+        entry.setdefault("form_detection_rules", [])
+        entry.setdefault("form_mesh_suffixes", {})
+        entry.setdefault("base_alias_forms", ["Base"])
+        entry.setdefault("material_candidates", {})
+        entry.setdefault("body_textures", {})
+        entry.setdefault("face_textures", {})
+        entry.setdefault("form_rim_colors", {})
+        entry.setdefault("form_max_shadow_mix", {})
+        entry.setdefault("unshaded_iris", False)
+        entry.setdefault("iris_recolor_forms", [])
+        entry.setdefault("form_swap_triggers", [])
+        entry.setdefault("strip_end_bones", role == "enemy")
+        out[str(rig_kind)] = entry
+    return out
+
+
+def resolve_sky_bake_config(cid: str, mf: dict, rules: dict) -> dict:
+    """Resolve sky baking parameters for a cutscene manifest entry."""
+    mf = mf or {}
+    rules = rules or {}
+    sb = mf.get("sky_bake", {})
+    if not isinstance(sb, dict):
+        sb = {}
+    sky_tex = str(mf.get("sky_texture", ""))
+    baked_prefix = str(rules.get("sky_baked_prefix", "TEX_Sky_Baked_"))
+    inferred_baked = bool(sky_tex and os.path.basename(sky_tex).startswith(baked_prefix))
+    if "enabled" in sb:
+        enabled = bool(sb["enabled"])
+    else:
+        enabled = inferred_baked
+    preset = str(sb.get("preset") or mf.get("ocean_preset") or "none").lower()
+    return {
+        "cutscene_id": cid,
+        "enabled": enabled,
+        "preset": preset,
+        "dense_intro_frames": int(sb.get("dense_intro_frames", 0)),
+        "dense_intro_step": int(sb.get("dense_intro_step", 3)),
+        "speedline_mask_until": float(sb.get("speedline_mask_until", 0.0)),
+        "percentile": float(sb.get("percentile", 50.0)),
+    }
+
+
+def get_supported_sky_cids(manifests: dict, rules: dict) -> list:
+    """Return cutscene IDs enabled for equirectangular sky baking."""
+    return [
+        cid for cid, mf in (manifests or {}).items()
+        if resolve_sky_bake_config(cid, mf, rules)["enabled"]
+    ]
+
+
+def resolve_crowd_lod_specs(rules: dict) -> dict:
+    """Return crowd LOD decimation/pose specs from material rules."""
+    raw = (rules or {}).get("crowd_lod_specs", {})
+    if not isinstance(raw, dict):
+        raw = {}
+    by_blend = raw.get("by_blend", {})
+    return {
+        "target_height_m": float(raw.get("target_height_m", 1.57)),
+        "decimate_ratio": float(raw.get("decimate_ratio", 0.28)),
+        "by_blend": by_blend if isinstance(by_blend, dict) else {},
+    }
 
 
 def load_catalog_ids() -> list:

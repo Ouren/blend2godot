@@ -27,7 +27,7 @@ Paths and tool binaries are resolved in `Tools/CutscenePipeline/pipeline_config.
      "godot_gui_exe": "C:/Program Files/Godot_v4.6.2-stable/Godot_v4.6.2-stable_win64.exe"
    }
    ```
-3. Automatic OS discovery (default data dir: `~/Desktop/Hyper Hero Cutscene Data`).
+3. Automatic OS discovery (default data dir: `<project>/CutsceneData`).
 
 `blend2godot.py` isolates Godot user data under `<staging>/godot_user` via `APPDATA`/`LOCALAPPDATA`.
 
@@ -44,7 +44,7 @@ Paths and tool binaries are resolved in `Tools/CutscenePipeline/pipeline_config.
 | `python Tools/CutscenePipeline/blend2godot.py build <CutsceneId\|--all> [--qa] [--verbose]` | Fast Godot-only `.tscn` rebuild from cached staging data (skips Blender export) |
 | `python Tools/CutscenePipeline/blend2godot.py extract-refs <CutsceneId\|--all> [--force]` | Extract 1280x720 MP4 reference PNG frames via Blender VSE |
 | `python Tools/CutscenePipeline/blend2godot.py qa <CutsceneId\|--all> [--verbose]` | Capture Godot GL Compatibility frames and generate side-by-side contact sheets with Edge IoU & MAE metrics |
-| `python Tools/CutscenePipeline/blend2godot.py test` | Run automated Godot runtime contract tests across all 5 cutscenes, `CutsceneOverlay`, and `CutsceneDebugLauncher` |
+| `python Tools/CutscenePipeline/blend2godot.py test` | Run automated Godot runtime contract tests across all cataloged cutscenes, `CutsceneOverlay`, and `CutsceneDebugLauncher` |
 | `python Tools/CutscenePipeline/blend2godot.py audit [--verbose]` | Run orphan scan, scene budget / inline-mesh / stale-texture checks, video-ref scan, launcher smoke boot, and git sandbox isolation check |
 | `python Tools/CutscenePipeline/blend2godot.py verify-web [--verbose]` | Full release gate: compile cutscene shaders, check 0 video refs, export Web `.pck` and check footprint/leaks, run `--main-pack` smoke boot, orphan scan, and launcher check |
 
@@ -80,12 +80,12 @@ Paths and tool binaries are resolved in `Tools/CutscenePipeline/pipeline_config.
 
 ## 5. Repo Asset Reuse & Web Budgets
 
-Cutscenes reuse existing game project assets wherever matching models/textures exist (`Assets/Models/Player/Tato/`, `Assets/Models/Enemies/`, `Assets/Models/Enviroment/Islands/Eniroment_Sky.glb`, `Enviro_Ocean_Pieces_Massive_01.glb`, `Enviro_Ocean_Pieces_01.glb`, `Eniroment_Land.glb`, `Assets/Images/Enviroments/Fading_Sky-Blue_04-512x512.png`, `Assets/Effects/Textures/perlin 10 - 128x128.png`, `Cell_Noise.tres`, `Assets/SFX/`). Never copy raw `.glb` sources manually into `Cutscenes/`—anim-only `.glb`s live in `Cutscenes/Animations/` and are excluded from Web PCK exports via `export_presets.cfg`.
+Cutscenes reuse existing game project assets wherever matching models/textures/audio exist via `rig_catalog`, `enemy_catalog`, `shared_textures`, `repo_mesh_replacements`, and `Assets/SFX/` (configured in `Tools/CutscenePipeline/material_rules.json`). Never copy raw `.glb` sources manually into `Cutscenes/`—anim-only `.glb`s live in `Cutscenes/Animations/` and are excluded from Web PCK exports via `export_presets.cfg`.
 
 Enforced Web & scene budgets:
 - Each `.tscn` scene: `<= 100 KB` (`0` inline `ArrayMesh` sub-resources)
 - Director `Animation` + imported actor `AnimationLibrary` `.res`: `<= 1228 KB` (`1.2 MB`) per cutscene
-- Custom cutscene shaders in `Cutscenes/Shaders/`: `<= 3` (`cutscene_toon.gdshader`, `cutscene_vfx_uber.gdshader`, `cutscene_multimesh_fx.gdshader`)
+- Cutscene shaders live in `Cutscenes/Shaders/` (`10` GL Compatibility / WebGL2 shaders registered in `shader_registry`)
 - Total compiled `Cutscenes/` Web PCK runtime footprint: `<= 10.0 MB`
 - Video dependencies (`VideoStreamPlayer`, `.mp4`, `.ogv`, `.webm`) in `Cutscenes/`: `0`
 
@@ -99,7 +99,7 @@ Open `res://Cutscenes/Debug/CutsceneDebugLauncher.tscn` (`F6` in Godot) to inter
   - `Space`: Play / Pause / Resume / Replay
   - `R`: Restart active cutscene
   - `Left` / `Right`: Step 1 frame (`±1/30s`; hold `Shift` for `±0.5s`)
-  - `1`–`5`: Launch cutscene 1–5
+  - `1`–`9`: Launch cataloged cutscenes `1`–`9`
 
 To trigger a cutscene inside gameplay without modifying cutscene scenes:
 - Instance `res://Cutscenes/Runtime/CutsceneOverlay.tscn` (`CutsceneOverlay`), call `play_cutscene("res://Cutscenes/Scenes/<CutsceneId>.tscn", "<CutsceneId>")`, and await `cutscene_completed(cutscene_id, was_skipped)`.

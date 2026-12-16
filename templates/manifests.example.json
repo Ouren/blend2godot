@@ -7,13 +7,20 @@
     "frame_end": 300,
     "exclude_collections": [],
     "sky_texture": "res://Cutscenes/Textures/TEX_Sky_Baked_Intro_01.png",
+    "sky_bake": {
+      "enabled": false,
+      "preset": "day",
+      "dense_intro_frames": 0,
+      "speedline_mask_until": 0.0,
+      "percentile": 50.0
+    },
     "world_bg_color": [0.16, 0.62, 0.98],
     "ambient_energy": 0.35,
     "fade_objects": ["FadePlane"],
     "actors": {
       "Hero_Rig": {
         "scene": "res://Cutscenes/Actors/cutscene_actor_hero.tscn",
-        "kind": "tato",
+        "kind": "hero",
         "initial_form": "Base"
       }
     }

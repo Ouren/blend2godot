@@ -6,8 +6,8 @@ Usage:
 
 Writes:
   - res://Cutscenes/Animations/<CutsceneId>_<Rig>_Anim.glb (+ .glb.import) when custom clips exist
-  - C:\Users\wolf\Desktop\Hyper Hero Cutscene Data\_staging\<CutsceneId>\props_vfx_<CutsceneId>.glb
-  - C:\Users\wolf\Desktop\Hyper Hero Cutscene Data\_staging\<CutsceneId>\timeline_<CutsceneId>.json
+  - <CUTSCENE_STAGING_DIR>\<CutsceneId>\props_vfx_<CutsceneId>.glb
+  - <CUTSCENE_STAGING_DIR>\<CutsceneId>\timeline_<CutsceneId>.json
 """
 
 import hashlib
@@ -48,13 +48,11 @@ from pipeline_config import (  # noqa: E402
     MATERIAL_RULES_PATH,
     REPO_ROOT,
     STAGING_ROOT,
+    get_rig_catalog,
     index_repo_assets,
+    load_material_rules,
+    res_to_abs,
 )
-
-TATO_MODEL_GLB = os.path.join(REPO_ROOT, "Assets", "Models", "Player", "Tato", "Assets", "HH_Char_Tato.glb")
-ENEMY_MODEL_GLB = os.path.join(REPO_ROOT, "Assets", "Models", "Enemies", "Assets", "HH_Char_GrassMan_01.glb")
-TATO_ANIM_GLB = os.path.join(REPO_ROOT, "Assets", "Models", "Player", "Tato", "Animations", "HH_Char_Tato_Anim.glb")
-ENEMY_ANIM_GLB = os.path.join(REPO_ROOT, "Assets", "Models", "Enemies", "Assets", "HH_Char_Enemy_Anim.glb")
 
 
 def clean_name(n: str) -> str:
@@ -75,24 +73,39 @@ def read_glb_metadata(glb_path: str) -> dict:
     return {"joints": set(joints), "animations": set(anims)}
 
 
-def load_canonical_rigs() -> dict:
-    tato_meta = read_glb_metadata(TATO_MODEL_GLB)
-    enemy_meta = read_glb_metadata(ENEMY_MODEL_GLB)
-    tato_anim_meta = read_glb_metadata(TATO_ANIM_GLB)
-    enemy_anim_meta = read_glb_metadata(ENEMY_ANIM_GLB)
-    return {
-        "tato": {"bones": {b for b in tato_meta["joints"] if not b.endswith("_end")}, "repo_clips": tato_anim_meta["animations"]},
-        "enemy": {"bones": {b for b in enemy_meta["joints"] if not b.endswith("_end")}, "repo_clips": enemy_anim_meta["animations"]},
-    }
+def load_canonical_rigs(rules: dict = None) -> dict:
+    rules = rules if rules is not None else _load_material_rules()
+    rig_catalog = get_rig_catalog(rules)
+    rigs = {}
+    for rig_kind, rspec in rig_catalog.items():
+        model_res = str(rspec.get("model_glb", "")).strip()
+        anim_res = str(rspec.get("anim_glb", "")).strip()
+        model_abs = res_to_abs(model_res, REPO_ROOT) if model_res else ""
+        anim_abs = res_to_abs(anim_res, REPO_ROOT) if anim_res else ""
+        bones = set()
+        if model_abs and os.path.isfile(model_abs):
+            meta = read_glb_metadata(model_abs)
+            bones = {b for b in meta["joints"] if not b.endswith("_end")}
+        repo_clips = set()
+        if anim_abs and os.path.isfile(anim_abs):
+            anim_meta = read_glb_metadata(anim_abs)
+            repo_clips = set(anim_meta["animations"])
+        rigs[rig_kind] = {
+            "bones": bones,
+            "repo_clips": repo_clips,
+            "actor_scene": str(rspec.get("actor_scene", "")),
+            "role": str(rspec.get("role", "hero")),
+        }
+    return rigs
 
 
-def detect_armature_rig(arm_obj, canonical_rigs: dict) -> dict:
+def detect_armature_rig(arm_obj, canonical_rigs: dict, cfg: dict = None, enemy_catalog: dict = None) -> dict:
     arm_bones = {b.name for b in arm_obj.data.bones if not b.name.endswith("_end")}
     best_kind = "unknown"
     best_parity = 0.0
     missing_bones = []
-    for kind in ("tato", "enemy"):
-        c_bones = canonical_rigs[kind]["bones"]
+    for kind, cmeta in canonical_rigs.items():
+        c_bones = cmeta["bones"]
         if not c_bones:
             continue
         inter = arm_bones & c_bones
@@ -101,6 +114,29 @@ def detect_armature_rig(arm_obj, canonical_rigs: dict) -> dict:
             best_parity = parity
             best_kind = kind
             missing_bones = sorted(c_bones - arm_bones)
+    if best_parity < 0.90 and cfg:
+        explicit = str(cfg.get("rig_kind", ""))
+        if not explicit:
+            cfg_kind = str(cfg.get("kind", ""))
+            if cfg_kind in canonical_rigs:
+                explicit = cfg_kind
+            elif enemy_catalog and cfg_kind in enemy_catalog and "enemy" in canonical_rigs:
+                explicit = "enemy"
+        if not explicit:
+            cfg_scene = str(cfg.get("scene", ""))
+            if cfg_scene:
+                for rk, cmeta in canonical_rigs.items():
+                    if cmeta.get("actor_scene") and cmeta["actor_scene"] == cfg_scene:
+                        explicit = rk
+                        break
+        if explicit in canonical_rigs and not canonical_rigs[explicit]["bones"]:
+            return {
+                "kind": explicit,
+                "bone_parity": 1.0,
+                "bone_count": len(arm_bones),
+                "missing_canonical_bones": [],
+                "rest_pose_ok": True,
+            }
     return {
         "kind": best_kind if best_parity >= 0.90 else "unknown",
         "bone_parity": round(best_parity, 4),
@@ -111,13 +147,10 @@ def detect_armature_rig(arm_obj, canonical_rigs: dict) -> dict:
 
 
 def _load_material_rules() -> dict:
-    if os.path.exists(MATERIAL_RULES_PATH):
-        with open(MATERIAL_RULES_PATH, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return {}
+    return load_material_rules(MATERIAL_RULES_PATH)
 
 
-def resolve_actor_identity(arm_obj, rig_kind: str, cfg: dict, scene, frame_start: int, enemy_catalog: dict = None) -> dict:
+def resolve_actor_identity(arm_obj, rig_kind: str, cfg: dict, scene, frame_start: int, rules: dict = None) -> dict:
     scene.frame_set(frame_start)
     child_meshes = [o for o in scene.objects if o.parent == arm_obj and o.type == "MESH"]
     name_blob_parts = [arm_obj.name]
@@ -136,31 +169,34 @@ def resolve_actor_identity(arm_obj, rig_kind: str, cfg: dict, scene, frame_start
                             tex_stems.append(os.path.splitext(os.path.basename((n.image.filepath or n.image.name).replace("\\", "/")))[0])
     blob = (" ".join(name_blob_parts + tex_stems)).lower()
 
-    if rig_kind == "tato":
-        form = cfg.get("initial_form", "")
+    rules = rules if rules is not None else _load_material_rules()
+    rig_catalog = get_rig_catalog(rules)
+    rspec = rig_catalog.get(rig_kind, {})
+    role = str(rspec.get("role", "enemy" if rig_kind == "enemy" else "hero"))
+
+    if role == "hero":
+        form = str(cfg.get("initial_form", ""))
         if not form:
             vis_blob = " ".join(vis_mesh_names).lower()
-            if "wounded" in blob:
-                form = "Wounded"
-            elif "hyper" in blob:
-                form = "Hyper"
-            elif "ssj3" in vis_blob:
-                form = "SSJ3"
-            elif "ssj2" in vis_blob:
-                form = "SSJ2"
-            elif "ssj1" in vis_blob:
-                form = "SSJ1"
-            else:
+            for rule in rspec.get("form_detection_rules", []):
+                if not isinstance(rule, dict):
+                    continue
+                haystack = vis_blob if str(rule.get("match_in", "blob")).lower() == "visible_meshes" else blob
+                kw = str(rule.get("keyword", "")).lower()
+                if kw and kw in haystack:
+                    form = str(rule.get("form", "Base"))
+                    break
+            if not form:
                 form = "Base"
         return {
-            "kind": "tato",
-            "scene": cfg.get("scene", "res://Cutscenes/Actors/cutscene_actor_tato.tscn"),
+            "kind": str(cfg.get("kind", rig_kind)),
+            "scene": str(cfg.get("scene", rspec.get("actor_scene", ""))),
             "initial_form": form,
             "variant": "",
         }
 
     # Enemy resolution driven by material_rules.json enemy_catalog
-    cat = enemy_catalog or _load_material_rules().get("enemy_catalog", {})
+    cat = rules.get("enemy_catalog", {})
     scene_path = cfg.get("scene", "")
     species = ""
     for sp_key, sp_spec in cat.items():
@@ -510,7 +546,7 @@ def _extract_gn_from_depsgraph(depsgraph, parent_filter, active_colls: set, excl
 
 
 def extract_geonodes_rest(scene, frame_start: int, frame_end: int, active_colls: set, excluded_colls: set, unhide_names: set, enemy_catalog: dict = None) -> tuple:
-    species_keys = tuple((enemy_catalog or {}).keys()) or ("grassman", "gummie", "parasite")
+    species_keys = tuple((enemy_catalog or {}).keys())
     gn_objs = []
     for o in bpy.context.view_layer.objects:
         if is_obj_excluded_by_collections(o, active_colls, excluded_colls, unhide_names):
@@ -685,7 +721,7 @@ def sample_timeline_single_pass(
     crowd_mirrored = {}
     pose_mesh_map = pose_mesh_map or {}
     for o in crowd_anim_objs:
-        mat_name = o.data.materials[0].name if (o.data.materials and o.data.materials[0]) else "Mat_GrassMan_Green_Body"
+        mat_name = o.data.materials[0].name if (o.data.materials and o.data.materials[0]) else ""
         dx, dy, dz, pivot = _bbox_dims_and_pivot(o)
         pose_info = pose_mesh_map.get(o.name)
         pose_key = pose_info["key"] if isinstance(pose_info, dict) else str(pose_info or "")
@@ -1009,29 +1045,42 @@ def extract_materials_meta(tex_map: dict, frame_start: int, frame_end: int, fps:
     return mats
 
 
-def derive_material_swaps(actor_meshes_by_actor: dict, vis_tracks: dict) -> list:
-    """Detect material swaps (e.g., Milestone_04 Wounded -> Hyper) before OR-merging sub-meshes."""
+def derive_material_swaps(actor_meshes_by_actor: dict, vis_tracks: dict, rules: dict = None) -> list:
+    """Detect material swaps from rig_catalog form_swap_triggers before OR-merging sub-meshes."""
+    rig_catalog = get_rig_catalog(rules or {})
+    triggers = []
+    for rspec in rig_catalog.values():
+        for trig in rspec.get("form_swap_triggers", []):
+            if isinstance(trig, dict):
+                triggers.append(trig)
+    if not triggers:
+        return []
     swaps = []
     for arm_name, meshes in actor_meshes_by_actor.items():
-        body_meshes = [cm for cm in meshes if cm.name.startswith("Tato_Body_MESH")]
-        if len(body_meshes) < 2:
-            continue
-        for cm in body_meshes:
-            vt = vis_tracks.get(cm.name, [])
-            if len(vt) >= 2 and not vt[0][1] and vt[1][1]:
-                tex_tag = ""
-                for slot in cm.material_slots:
-                    if slot.material and slot.material.use_nodes and slot.material.node_tree:
-                        for n in slot.material.node_tree.nodes:
-                            if n.type == "TEX_IMAGE" and n.image:
-                                tex_tag += (n.image.filepath or n.image.name).lower()
-                if "hyper" in tex_tag or cm.name != "Tato_Body_MESH":
-                    swaps.append({
-                        "actor": clean_name(arm_name),
-                        "mesh": "Tato_Body_MESH",
-                        "time": round(float(vt[1][0]), 4),
-                        "form_after": "Hyper" if "hyper" in tex_tag else "Alternate",
-                    })
+        for trig in triggers:
+            mesh_prefix = str(trig.get("mesh_prefix", ""))
+            tex_kw = str(trig.get("texture_keyword", "")).lower()
+            form_after = str(trig.get("form_after", "Alternate"))
+            target_mesh = str(trig.get("target_mesh", mesh_prefix))
+            body_meshes = [cm for cm in meshes if (not mesh_prefix or cm.name.startswith(mesh_prefix))]
+            if len(body_meshes) < 2:
+                continue
+            for cm in body_meshes:
+                vt = vis_tracks.get(cm.name, [])
+                if len(vt) >= 2 and not vt[0][1] and vt[1][1]:
+                    tex_tag = ""
+                    for slot in cm.material_slots:
+                        if slot.material and slot.material.use_nodes and slot.material.node_tree:
+                            for n in slot.material.node_tree.nodes:
+                                if n.type == "TEX_IMAGE" and n.image:
+                                    tex_tag += (n.image.filepath or n.image.name).lower()
+                    if (tex_kw and tex_kw in tex_tag) or (target_mesh and cm.name != target_mesh):
+                        swaps.append({
+                            "actor": clean_name(arm_name),
+                            "mesh": target_mesh,
+                            "time": round(float(vt[1][0]), 4),
+                            "form_after": form_after if (tex_kw and tex_kw in tex_tag) else "Alternate",
+                        })
     return swaps
 
 
@@ -1039,7 +1088,9 @@ def inspect_blend(target_arg: str) -> dict:
     with open(MANIFEST_PATH, "r", encoding="utf-8") as f:
         manifests = json.load(f)
     mf = manifests.get(target_arg, {})
-    canonical_rigs = load_canonical_rigs()
+    rules = _load_material_rules()
+    enemy_catalog = rules.get("enemy_catalog", {})
+    canonical_rigs = load_canonical_rigs(rules)
     scene = bpy.context.scene
     frame_start = int(mf.get("frame_start", scene.frame_start))
     frame_end = int(mf.get("frame_end", scene.frame_end))
@@ -1050,14 +1101,14 @@ def inspect_blend(target_arg: str) -> dict:
     for o in scene.objects:
         if o.type != "ARMATURE":
             continue
-        rig = detect_armature_rig(o, canonical_rigs)
+        cfg = actor_cfg_map.get(o.name, {})
+        rig = detect_armature_rig(o, canonical_rigs, cfg, enemy_catalog)
         action_name = o.animation_data.action.name if (o.animation_data and o.animation_data.action) else ""
         child_meshes = [c for c in scene.objects if c.parent == o and c.type == "MESH"]
         sk_count = sum(
             1 for c in child_meshes if c.data and c.data.shape_keys and len(c.data.shape_keys.key_blocks) > 1
         )
-        cfg = actor_cfg_map.get(o.name, {})
-        ident = resolve_actor_identity(o, rig["kind"], cfg, scene, frame_start) if rig["kind"] != "unknown" else {}
+        ident = resolve_actor_identity(o, rig["kind"], cfg, scene, frame_start, rules) if rig["kind"] != "unknown" else {}
         repo_match = bool(action_name and rig["kind"] in canonical_rigs and action_name in canonical_rigs[rig["kind"]]["repo_clips"])
         armatures.append({
             "name": o.name,
@@ -1095,10 +1146,11 @@ def export_cutscene(cutscene_id: str):
     mf = manifests[cutscene_id]
 
     rules = _load_material_rules()
+    rig_catalog = get_rig_catalog(rules)
     enemy_catalog = rules.get("enemy_catalog", {})
-    fog_patterns = tuple(rules.get("fog_material_patterns", ["Distamnce_Fog"]))
+    fog_patterns = tuple(rules.get("fog_material_patterns", ["DistanceFog"]))
 
-    canonical_rigs = load_canonical_rigs()
+    canonical_rigs = load_canonical_rigs(rules)
     scene = bpy.context.scene
     fps = float(mf["fps"])
     frame_start = int(mf["frame_start"])
@@ -1161,7 +1213,7 @@ def export_cutscene(cutscene_id: str):
     actor_clip_tracks = []
     name_map = {}
 
-    rig_clips = {"tato": [], "enemy": []}
+    rig_clips = {rk: [] for rk in rig_catalog.keys()}
     actor_prep = {}
 
     for arm_name, cfg in actor_map.items():
@@ -1174,17 +1226,33 @@ def export_cutscene(cutscene_id: str):
         arm.hide_set(False)
         unhide_bone_collections(arm)
 
-        rig_check = detect_armature_rig(arm, canonical_rigs)
+        rig_check = detect_armature_rig(arm, canonical_rigs, cfg, enemy_catalog)
         if rig_check["kind"] == "unknown":
             raise RuntimeError(f"Armature {arm_name} failed canonical bone parity check: {rig_check}")
         rig_kind = rig_check["kind"]
-        identity = resolve_actor_identity(arm, rig_kind, cfg, scene, frame_start, enemy_catalog)
+        rspec = rig_catalog.get(rig_kind, {})
+        role = str(rspec.get("role", "enemy" if rig_kind == "enemy" else "hero"))
+        identity = resolve_actor_identity(arm, rig_kind, cfg, scene, frame_start, rules)
+
+        allowed_prefixes = [str(p).lower() for p in rspec.get("mesh_prefixes", []) if str(p)]
+        if role == "enemy":
+            for sp_key, sp_spec in enemy_catalog.items():
+                if not isinstance(sp_spec, dict):
+                    continue
+                for p in sp_spec.get("mesh_prefixes", []):
+                    if str(p):
+                        allowed_prefixes.append(str(p).lower())
+                if sp_spec.get("proxy_prefix"):
+                    allowed_prefixes.append(str(sp_spec["proxy_prefix"]).lower())
+                for kw in sp_spec.get("match_keywords", [sp_key]):
+                    if str(kw):
+                        allowed_prefixes.append(str(kw).lower())
 
         all_arm_children = [o for o in scene.objects if o.parent == arm and o.type == "MESH"]
         child_meshes = [
             cm for cm in all_arm_children
             if cm.parent_type != "BONE"
-            and (cm.name.startswith("Tato_") or cm.name.startswith("GrassMan") or cm.name.startswith("Gummie") or cm.name.startswith("Parasite"))
+            and (not allowed_prefixes or any(cm.name.lower().startswith(pfx) for pfx in allowed_prefixes))
         ]
         actor_meshes_by_actor[arm_name] = child_meshes
         for cm in child_meshes:
@@ -1329,6 +1397,13 @@ def export_cutscene(cutscene_id: str):
     if not cuts and cam_objs:
         cuts.append({"time": 0.0, "frame": frame_start, "camera": cam_objs[0].name})
 
+    energy_matchers = []
+    for rspec in rig_catalog.values():
+        ekws = [str(k) for k in rspec.get("energy_mesh_keywords", []) if str(k)]
+        if ekws:
+            pfxs = [str(p) for p in rspec.get("mesh_prefixes", []) if str(p)]
+            energy_matchers.append((pfxs, ekws))
+
     vis_targets = []
     vis_parents = {}
     animated_hr_names = set()
@@ -1338,12 +1413,20 @@ def export_cutscene(cutscene_id: str):
         name_map[o.name] = clean_name(o.name)
         ad = o.animation_data
         has_hr = bool(ad and ad.action and any("hide_render" in fc.data_path or "hide_viewport" in fc.data_path for fc in ad.action.fcurves))
+        is_energy_mesh = (
+            o.type == "MESH"
+            and not o.hide_render
+            and any(
+                (not pfxs or any(o.name.startswith(p) for p in pfxs)) and any(k in o.name for k in ekws)
+                for pfxs, ekws in energy_matchers
+            )
+        )
         if has_hr:
             animated_hr_names.add(o.name)
             vis_targets.append(o)
             if o.parent:
                 vis_parents[o.name] = o.parent.name
-        elif o.type == "MESH" and o.name.startswith("Tato_") and ("BackEnergy" in o.name or "BigArm" in o.name) and not o.hide_render:
+        elif is_energy_mesh:
             vis_targets.append(o)
             if o.parent:
                 vis_parents[o.name] = o.parent.name
@@ -1365,7 +1448,7 @@ def export_cutscene(cutscene_id: str):
                 if (o.animation_data and o.animation_data.action) or len(o.constraints) > 0:
                     crowd_anim_objs.append(o)
                 else:
-                    mat_name = o.data.materials[0].name if (o.data.materials and o.data.materials[0]) else "Mat_GrassMan_Green_Body"
+                    mat_name = o.data.materials[0].name if (o.data.materials and o.data.materials[0]) else ""
                     scene.frame_set(frame_start)
                     dx, dy, dz, pivot = _bbox_dims_and_pivot(o)
                     mw_piv = o.matrix_world @ Matrix.Translation(pivot)
@@ -1417,10 +1500,11 @@ def export_cutscene(cutscene_id: str):
             pose_action.fcurves.remove(fc)
         shift_action_keyframes(pose_action, -frame_start)
 
-        if rig_kind == "enemy":
+        rspec_p = rig_catalog.get(rig_kind, {})
+        if rspec_p.get("strip_end_bones", rspec_p.get("role") == "enemy"):
             strip_enemy_end_bones(arm)
 
-        rig_clips[rig_kind].append({
+        rig_clips.setdefault(rig_kind, []).append({
             "clip_name": aclean,
             "arm": arm,
             "pose_action": pose_action,
@@ -1441,11 +1525,12 @@ def export_cutscene(cutscene_id: str):
 
     anim_libs = {}
     temp_anim_objs = []
-    for rig_kind in ("tato", "enemy"):
-        entries = rig_clips[rig_kind]
+    for rig_kind, entries in rig_clips.items():
         if not entries:
             continue
-        rig_title = "Tato" if rig_kind == "tato" else "Enemy"
+        rspec_lib = rig_catalog.get(rig_kind, {})
+        rig_title = str(rspec_lib.get("title") or rig_kind.capitalize())
+        rig_role_lib = str(rspec_lib.get("role", "enemy" if rig_kind == "enemy" else "hero"))
         src_arm = entries[0]["arm"]
         canon_data = src_arm.data.copy()
         canon_arm = bpy.data.objects.new(f"CutsceneCanon_{rig_title}_Rig", canon_data)
@@ -1474,9 +1559,9 @@ def export_cutscene(cutscene_id: str):
         if all_morph_keys:
             species_set = {e["species"] for e in entries}
             proxy_prefix = rig_title
-            if rig_kind == "enemy" and len(species_set) == 1:
+            if rig_role_lib == "enemy" and len(species_set) == 1:
                 sp = next(iter(species_set))
-                proxy_prefix = {"grassman": "GrassMan", "gummie": "Gummie", "parasite": "Parasite"}.get(sp, "Enemy")
+                proxy_prefix = str(enemy_catalog.get(sp, {}).get("proxy_prefix", sp.capitalize()))
             proxy = create_canonical_morph_proxy(f"{proxy_prefix}_MorphProxy", all_morph_keys, canon_arm, scene)
             temp_anim_objs.append(proxy)
             sel_anim.append(proxy)
@@ -1588,7 +1673,7 @@ def export_cutscene(cutscene_id: str):
 
     vse_cues = extract_vse_cues(scene, frame_start, fps, sfx_map)
     mats_data = extract_materials_meta(tex_map, frame_start, frame_end, fps, mat_user_counts)
-    material_swaps = derive_material_swaps(actor_meshes_by_actor, sampled["visibility"])
+    material_swaps = derive_material_swaps(actor_meshes_by_actor, sampled["visibility"], rules)
 
     sky_obj = bpy.data.objects.get("Sky")
     sky_flip_v = bool(sky_obj and (sky_obj.scale.y < 0.0 or sky_obj.scale.z < 0.0))

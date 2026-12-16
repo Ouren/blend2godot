@@ -413,25 +413,36 @@ static func build_visibility_tracks(
 	actor_nodes: Dictionary,
 	prop_node_map: Dictionary,
 	root: Node3D,
-	anim: Animation
+	anim: Animation,
+	actor_cfgs: Dictionary = {}
 ) -> void:
 	var merged: Dictionary = {}
 	for raw_name in vis_dict.keys():
 		var keys: Array = vis_dict[raw_name]
 		if keys.is_empty():
 			continue
+		var parent_raw := str(vis_parents.get(raw_name, ""))
+		var ac_clean := clean_name(parent_raw) if not parent_raw.is_empty() else ""
+		var is_actor_energy_vis := false
+		if keys.size() == 1 and bool(keys[0][1]):
+			var ac_check: CutsceneActorConfig = actor_cfgs.get(ac_clean) as CutsceneActorConfig if not ac_clean.is_empty() else null
+			if ac_check != null:
+				is_actor_energy_vis = CutsceneShading._matches_any_keyword(String(raw_name), ac_check.energy_mesh_keywords)
+			else:
+				for ac_v in actor_cfgs.values():
+					var ac_any := ac_v as CutsceneActorConfig
+					if ac_any != null and CutsceneShading._matches_any_keyword(String(raw_name), ac_any.energy_mesh_keywords):
+						is_actor_energy_vis = true
+						break
 		var is_single_hidden: bool = (keys.size() == 1 and not bool(keys[0][1]))
-		var is_tato_energy_vis: bool = (keys.size() == 1 and bool(keys[0][1]) and ("BackEnergy" in String(raw_name) or "BigArm" in String(raw_name)))
-		if keys.size() <= 1 and not is_single_hidden and not is_tato_energy_vis:
+		if keys.size() <= 1 and not is_single_hidden and not is_actor_energy_vis:
 			continue
 
 		var clean := clean_name(str(raw_name))
 		var target_paths: Array[String] = []
 		if prop_node_map.has(clean):
 			target_paths.append(str(prop_node_map[clean]))
-		elif str(raw_name).begins_with("Tato_"):
-			var parent_raw := str(vis_parents.get(raw_name, ""))
-			var ac_clean := clean_name(parent_raw) if not parent_raw.is_empty() else ""
+		else:
 			var candidate_actors: Array = [ac_clean] if (not ac_clean.is_empty() and actor_nodes.has(ac_clean)) else actor_nodes.keys()
 			var base_mesh_name := str(raw_name).split(".")[0]
 			for ac in candidate_actors:
@@ -698,9 +709,9 @@ static func populate_actor_used_meshes_and_windows(
 	actor_cfgs_by_raw: Dictionary,
 	duration: float
 ) -> void:
-	# 1. used_mesh_names for Tato rigs (avoids initializing unused form MeshInstance3Ds)
+	# 1. used_mesh_names for hero rigs (avoids initializing unused form MeshInstance3Ds)
 	for ac in cfg_res.actor_configs:
-		if ac == null or ac.kind != "tato":
+		if ac == null or ac.rig_role != "hero":
 			continue
 		var anode := actor_nodes.get(ac.actor_name) as Node3D
 		if anode == null:
@@ -709,19 +720,13 @@ static func populate_actor_used_meshes_and_windows(
 		if skel == null:
 			continue
 		var used_set: Dictionary = {}
-		var active_form := "Base" if ac.initial_form in ["Base", "Wounded", "Hyper"] else ac.initial_form
+		var active_form := "Base" if (ac.initial_form in ac.base_alias_forms) else ac.initial_form
 		for ch in skel.get_children():
 			if not (ch is MeshInstance3D):
 				continue
 			var mname := String(ch.name)
-			var form := "Base"
-			if "_SSJ1" in mname:
-				form = "SSJ1"
-			elif "_SSJ2" in mname:
-				form = "SSJ2"
-			elif "_SSJ3" in mname:
-				form = "SSJ3"
-			if form == active_form and (("Body_MESH" in mname) or ("Hair_MESH" in mname)):
+			var form := CutsceneShading.resolve_form_for_mesh(mname, ac)
+			if form == active_form and (ac.visible_mesh_keywords.is_empty() or CutsceneShading._matches_any_keyword(mname, ac.visible_mesh_keywords)):
 				used_set[mname] = true
 		var pfx := "Actors/%s/" % ac.actor_name
 		for ti in anim.get_track_count():

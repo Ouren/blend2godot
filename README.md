@@ -10,7 +10,7 @@ Portable **Blender 4.3+ to Godot 4.6 (`GL Compatibility`)** pipeline, real-time 
 | `runtime/` | Sandboxed 60 FPS `CutsceneController`, `CutsceneOverlay`, `CutsceneCatalog`, `CutsceneShading`, `CutsceneBoneRig`, and typed `Config/` resources |
 | `debug/` | Interactive `CutsceneDebugLauncher` scene (`Play/Pause`, scrubbing, frame stepping at 60 FPS, overlay toggle) |
 | `shaders/` | 10 GL Compatibility / WebGL2 shaders (`cutscene_toon`, `cutscene_vfx_uber`, `cutscene_multimesh_fx`, `cutscene_impostor_fx`, `cutscene_toon_water`, `cutscene_cloud_shader`, `cutscene_sky_blender`, `cutscene_planet_blender`, `cutscene_portal_blender`, `cutscene_space_blender`) |
-| `templates/` | Starter `manifests.example.json`, `material_rules.example.json`, `pipeline.local.example.json`, `CutsceneCatalog.example.gd` |
+| `templates/` | Starter `manifests.example.json`, `material_rules.example.json` (data-driven `rig_catalog`, `enemy_catalog`, `shared_textures`, `repo_mesh_replacements`, `crowd_lod_specs`), `pipeline.local.example.json`, `CutsceneCatalog.example.gd` |
 | `skills/` | Antigravity agent skills (`blend2godot-cutscenes`, `blend2godot-qa-parity`) + technical references |
 | `plugin.json` | Antigravity plugin manifest for bundling the toolkit skills |
 | `install.py` | Installer/upgrader targeting any Godot 4 project |
@@ -46,8 +46,8 @@ Install or clone this repo as a plugin/workspace skill source. Two model-invoked
 - `blend2godot-cutscenes`: guides installation, `.blend` inspection, manifest/material authoring, anim-only `.glb` reuse, shader/transform parity, and enemy MultiMesh batching.
 - `blend2godot-qa-parity`: guides MP4-vs-Godot contact-sheet diffing (`EdgeIoU`/`MAE`), 3-run uncapped 60 FPS WebGL2 profiling, and release gating (`test`, `audit`, `verify-web`).
 
-Run pure-Python contract tests standalone inside this repo:
+Run pure-Python contract & hygiene tests standalone inside this repo (also run automatically via `.github/workflows/ci.yml`):
 
 ```powershell
-python -m unittest pipeline/test_cutscene_pipeline.py -v
+python -m unittest discover -s pipeline -p "test_*.py" -v
 ```

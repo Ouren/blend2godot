@@ -1,7 +1,7 @@
 """
-Bakes seamless 2048x1024 equirectangular sky textures directly from the reference
-.mp4 renders for atmospheric cutscenes (Milestone_01, Milestone_02, Milestone_03,
-JourneyMode_Start), using Godot binary sky-visibility masks and exact camera-to-sky
+Bakes seamless 2048x1024 equirectangular sky textures directly from reference
+.mp4 renders for atmospheric cutscenes configured with ``sky_bake`` in
+manifests.json, using Godot binary sky-visibility masks and exact camera-to-sky
 dome backward projection.
 
 Can run in two modes:
@@ -30,11 +30,12 @@ from pipeline_config import (  # noqa: E402
     STAGING_ROOT,
     godot_env,
     load_manifests,
+    load_material_rules,
+    resolve_sky_bake_config,
     timeline_path,
 )
 
 SKY_BAKE_MASK_SCRIPT = "Tools/CutscenePipeline/bake_sky_masks.gd"
-SUPPORTED_SKY_CIDS = ("Milestone_01", "Milestone_02", "Milestone_03", "JourneyMode_Start")
 TEX_W = 2048
 TEX_H = 1024
 STRIP_ROWS = 128
@@ -52,7 +53,9 @@ def _extract_mp4_vse_in_blender(cid: str) -> None:
     import bpy  # type: ignore
 
     manifests = load_manifests()
+    rules = load_material_rules()
     mf = manifests[cid]
+    sky_cfg = resolve_sky_bake_config(cid, mf, rules)
     mp4_path = os.path.join(DATA_DIR, mf["mp4"])
     tl_path = timeline_path(cid)
     out_dir = os.path.join(sky_bake_dir(cid), "mp4")
@@ -65,8 +68,9 @@ def _extract_mp4_vse_in_blender(cid: str) -> None:
 
     target_frames = set(range(1, total_frames + 1, 6))
     target_frames.add(total_frames)
-    if cid == "Milestone_02":
-        target_frames.update(range(1, min(91, total_frames + 1), 3))
+    if sky_cfg["dense_intro_frames"] > 0:
+        step = max(1, int(sky_cfg["dense_intro_step"]))
+        target_frames.update(range(1, min(int(sky_cfg["dense_intro_frames"]), total_frames + 1), step))
 
     if os.path.exists(tl_path):
         with open(tl_path, "r", encoding="utf-8") as f:
@@ -195,9 +199,10 @@ def _dilate_mask_periodic_x(mask_bool, r: int = 6):
     return _box_sum_int_periodic_x(mask_bool.astype("int32"), r) > 0
 
 
-def _clean_observed_outliers(cid: str, out_rgb, observed):
+def _clean_observed_outliers(preset: str, out_rgb, observed):
     import numpy as np
 
+    preset_key = str(preset or "").lower()
     r_ch = out_rgb[:, :, 0]
     g_ch = out_rgb[:, :, 1]
     b_ch = out_rgb[:, :, 2]
@@ -205,9 +210,9 @@ def _clean_observed_outliers(cid: str, out_rgb, observed):
     min_c = out_rgb.min(axis=2)
     luma = 0.299 * r_ch + 0.587 * g_ch + 0.114 * b_ch
 
-    if cid in ("Milestone_01", "JourneyMode_Start"):
+    if preset_key == "day":
         bad = observed & ((b_ch < 155.0) | (g_ch < 115.0) | (r_ch > b_ch + 12.0))
-    elif cid == "Milestone_02":
+    elif preset_key == "evening":
         bad = observed & (
             (g_ch > r_ch * 0.90)
             | (b_ch > r_ch * 0.96)
@@ -222,7 +227,7 @@ def _clean_observed_outliers(cid: str, out_rgb, observed):
         )
         dist = np.linalg.norm(out_rgb - loc_mean, axis=2)
         bad |= observed & (wsum >= 40.0) & (dist > 42.0)
-    elif cid == "Milestone_03":
+    elif preset_key == "night":
         bad = observed & (((max_c - min_c) > 26.0) | (luma > 165.0) | (luma < 8.0))
         obs_clean = (observed & (~bad)).astype(np.float32)
         wsum = _box_sum_float_periodic_x(obs_clean, r=15)
@@ -353,8 +358,13 @@ def bake_cutscene_sky(cid: str, force: bool = False) -> None:
     import numpy as np
     from PIL import Image
 
-    if cid not in SUPPORTED_SKY_CIDS:
-        print(f"SKIP sky bake for {cid} (uses procedural space/night sky, not atmospheric dome)")
+    manifests = load_manifests()
+    rules = load_material_rules()
+    if cid not in manifests:
+        raise SystemExit(f"Unknown CutsceneId '{cid}' in manifests.json")
+    sky_cfg = resolve_sky_bake_config(cid, manifests[cid], rules)
+    if not sky_cfg["enabled"]:
+        print(f"SKIP sky bake for {cid} (sky_bake.enabled=false and sky_texture is not a baked sky)")
         return
 
     env = godot_env()
@@ -445,7 +455,7 @@ def bake_cutscene_sky(cid: str, force: bool = False) -> None:
         msk_arr = np.asarray(Image.open(msk_path).convert("RGB"), dtype=np.uint8)
         eroded = _erode_mask(msk_arr[:, :, 0] > 240, r=5)
 
-        if cid == "Milestone_02" and float(fmeta["time"]) < 2.95:
+        if sky_cfg["speedline_mask_until"] > 0.0 and float(fmeta["time"]) < float(sky_cfg["speedline_mask_until"]):
             luma = 0.299 * mp4_arr[:, :, 0] + 0.587 * mp4_arr[:, :, 1] + 0.114 * mp4_arr[:, :, 2]
             local_mean = _box_sum_float(luma, r=7) / (15.0 * 15.0)
             max_rgb = mp4_arr.max(axis=2)
@@ -477,7 +487,8 @@ def bake_cutscene_sky(cid: str, force: bool = False) -> None:
     max_v_row = int(math.ceil(0.65 * TEX_H))
     out_rgb = np.zeros((TEX_H, TEX_W, 3), dtype=np.float32)
     observed = np.zeros((TEX_H, TEX_W), dtype=bool)
-    use_p45 = (cid == "Milestone_02")
+    pct = float(sky_cfg["percentile"])
+    use_custom_pct = abs(pct - 50.0) > 1e-3
 
     for y0 in range(0, min(max_v_row, TEX_H), STRIP_ROWS):
         y1 = min(y0 + STRIP_ROWS, min(max_v_row, TEX_H))
@@ -594,15 +605,15 @@ def bake_cutscene_sky(cid: str, force: bool = False) -> None:
             st = int(starts[gi])
             cnt = int(counts[gi])
             grp = s_rgb[st : st + cnt]
-            if use_p45:
-                strip_out[uniq_idx[gi]] = np.percentile(grp, 45.0, axis=0)
+            if use_custom_pct:
+                strip_out[uniq_idx[gi]] = np.percentile(grp, pct, axis=0)
             else:
                 strip_out[uniq_idx[gi]] = np.median(grp, axis=0)
 
         out_rgb[y0:y1] = strip_out.reshape(sh, TEX_W, 3)
         observed[y0:y1] = strip_obs.reshape(sh, TEX_W)
 
-    observed, outliers_removed = _clean_observed_outliers(cid, out_rgb, observed)
+    observed, outliers_removed = _clean_observed_outliers(sky_cfg["preset"], out_rgb, observed)
     upper_rows = TEX_H // 2
     upper_cov = 100.0 * float(np.mean(observed[:upper_rows]))
     final_u8 = _inpaint_elevation_and_diffuse(out_rgb, observed)

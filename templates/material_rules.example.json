@@ -10,6 +10,18 @@
   "flash_fade_materials": [
     "White"
   ],
+  "alpha_scissor_material_patterns": [
+    "Shadow"
+  ],
+  "forbidden_scene_tokens": [],
+  "shared_textures": {
+    "noise_perlin": "",
+    "noise_voronoi": "",
+    "water_tile": "",
+    "water_deep": "",
+    "water_wave": ""
+  },
+  "repo_mesh_replacements": [],
   "exact_or_prefix_rules": [
     {
       "match": "mat_startswith",
@@ -112,30 +124,73 @@
     }
   ],
   "texture_fallbacks": [],
+  "rig_catalog": {
+    "hero": {
+      "role": "hero",
+      "title": "Hero",
+      "model_glb": "",
+      "anim_glb": "",
+      "actor_scene": "res://Cutscenes/Actors/cutscene_actor_hero.tscn",
+      "skeleton_path": "Hero_Rig/Skeleton3D",
+      "mesh_prefixes": ["Hero_"],
+      "body_mesh_keywords": ["Body_MESH", "Hair_MESH"],
+      "swap_mesh_names": ["Hero_Body_MESH", "Hero_Hair_MESH"],
+      "energy_mesh_keywords": [],
+      "unshaded_override_mesh": "",
+      "morph_targets": ["Hero_Rig/Skeleton3D/Hero_Body_MESH"],
+      "form_detection_rules": [],
+      "form_mesh_suffixes": {},
+      "base_alias_forms": ["Base"],
+      "material_candidates": {
+        "Base": ["Mat_Hero_Body"],
+        "Face": ["Mat_Hero_Face"]
+      },
+      "body_textures": {
+        "Base": "res://Assets/Models/Hero/Textures/TEX_Hero_Body.png"
+      },
+      "face_textures": {
+        "Base": "res://Assets/Models/Hero/Textures/TEX_Hero_Face.png"
+      },
+      "form_rim_colors": {
+        "Base": [0.275, 0.313, 0.353, 1.0]
+      },
+      "form_max_shadow_mix": {},
+      "unshaded_iris": false,
+      "iris_recolor_forms": [],
+      "form_swap_triggers": [],
+      "strip_end_bones": false
+    },
+    "enemy": {
+      "role": "enemy",
+      "title": "Enemy",
+      "model_glb": "",
+      "anim_glb": "",
+      "skeleton_path": "Enemy_Rig/Skeleton3D",
+      "strip_end_bones": true
+    }
+  },
   "enemy_catalog": {
-    "grassman": {
-      "actor_scene": "res://Cutscenes/Actors/cutscene_actor_grassman.tscn",
-      "morph_mesh": "Enemy_Rig/Skeleton3D/GrassMan_MESH",
+    "goblin": {
+      "actor_scene": "res://Cutscenes/Actors/cutscene_actor_goblin.tscn",
+      "morph_mesh": "Enemy_Rig/Skeleton3D/Goblin_MESH",
+      "proxy_prefix": "Goblin",
       "default_variant": "Green",
       "atlas_row": 0,
-      "variant_atlas": "res://Cutscenes/Textures/TEX_GrassMan_Atlas.png",
-      "match_keywords": ["grassman", "grass"],
+      "variant_atlas": "res://Cutscenes/Textures/TEX_Goblin_Atlas.png",
+      "match_keywords": ["goblin"],
+      "material_candidates": ["Mat_Goblin_{variant}_Body", "Mat_Goblin_{variant}"],
       "variants": [
-        { "name": "Green", "texture": "res://Assets/Models/Enemies/Textures/TEX_GrassMan_Green.png" },
-        { "name": "Orange", "texture": "res://Assets/Models/Enemies/Textures/TEX_GrassMan_Orange.png" },
-        { "name": "Yellow", "texture": "res://Assets/Models/Enemies/Textures/TEX_GrassMan_Yellow.png" },
-        { "name": "Dark", "texture": "res://Assets/Models/Enemies/Textures/TEX_GrassMan_Dark.png" }
+        { "name": "Green", "texture": "res://Assets/Models/Enemies/Textures/TEX_Goblin_Green.png" },
+        { "name": "Orange", "texture": "res://Assets/Models/Enemies/Textures/TEX_Goblin_Orange.png" },
+        { "name": "Yellow", "texture": "res://Assets/Models/Enemies/Textures/TEX_Goblin_Yellow.png" },
+        { "name": "Dark", "texture": "res://Assets/Models/Enemies/Textures/TEX_Goblin_Dark.png" }
       ]
     }
   },
-  "tato_forms": {
-    "body_textures": {
-      "Base": "res://Assets/Models/Player/Tato/Textures/TEX_Tato_Body.png"
-    },
-    "face_textures": {
-      "Base": "res://Assets/Models/Player/Tato/Textures/TEX_Tato_Face.png"
-    },
-    "morph_targets": []
+  "crowd_lod_specs": {
+    "target_height_m": 1.57,
+    "decimate_ratio": 0.28,
+    "by_blend": {}
   },
   "shader_registry": {
     "toon": { "path": "res://Cutscenes/Shaders/cutscene_toon.gdshader", "required_textures": [] },

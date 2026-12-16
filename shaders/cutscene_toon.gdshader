@@ -7,6 +7,9 @@ uniform vec2 uv_offset = vec2(0.0, 0.0);
 uniform float uv_clip : hint_range(0.0, 1.0) = 0.0;
 uniform float hyper_iris_mode : hint_range(0.0, 1.0) = 0.0;
 uniform float unshaded_iris_mode : hint_range(0.0, 1.0) = 0.0;
+uniform vec4 iris_uv_rect = vec4(0.27, 0.50, 0.35, 0.58);
+uniform vec4 sclera_uv_rect = vec4(0.875, 0.558, 0.920, 0.608);
+uniform vec3 iris_recolor_rgb = vec3(0.10, 0.85, 1.0);
 uniform vec4 albedo_tint : source_color = vec4(1.0, 1.0, 1.0, 1.0);
 uniform vec4 shadow_color = vec4(0.001, 0.002, 0.065, 1.0);
 uniform float shadow_mix : hint_range(0.0, 1.0) = 0.50;
@@ -56,10 +59,10 @@ void fragment() {
 	}
 	vec4 tex = texture(albedo_tex, uv);
 	vec3 col = tex.rgb * albedo_tint.rgb;
-	if (hyper_iris_mode > 0.5 && uv.x >= 0.27 && uv.x <= 0.35 && uv.y >= 0.50 && uv.y <= 0.58) {
-		// Recolor Tato Surface-0 brown iris pixels to glowing cyan for Hyper form
+	if (hyper_iris_mode > 0.5 && uv.x >= iris_uv_rect.x && uv.x <= iris_uv_rect.z && uv.y >= iris_uv_rect.y && uv.y <= iris_uv_rect.w) {
+		// Recolor alternate-form iris pixels to configured glowing color
 		if (tex.r > 0.14 && tex.r < 0.65 && tex.g < 0.22 && tex.b < 0.22 && tex.r > tex.g * 1.4) {
-			col = vec3(0.10, 0.85, 1.0);
+			col = iris_recolor_rgb;
 		}
 	}
 	float out_alpha = tex.a;
@@ -85,8 +88,8 @@ void fragment() {
 
 	float eff_unshaded = unshaded_mix;
 	if (unshaded_iris_mode > 0.5) {
-		bool in_pupil_box = (uv.x >= 0.27 && uv.x <= 0.35 && uv.y >= 0.50 && uv.y <= 0.58);
-		bool in_sclera_box = (uv.x >= 0.875 && uv.x <= 0.920 && uv.y >= 0.558 && uv.y <= 0.608);
+		bool in_pupil_box = (uv.x >= iris_uv_rect.x && uv.x <= iris_uv_rect.z && uv.y >= iris_uv_rect.y && uv.y <= iris_uv_rect.w);
+		bool in_sclera_box = (uv.x >= sclera_uv_rect.x && uv.x <= sclera_uv_rect.z && uv.y >= sclera_uv_rect.y && uv.y <= sclera_uv_rect.w);
 		if (in_pupil_box || in_sclera_box) {
 			eff_unshaded = 1.0;
 		}

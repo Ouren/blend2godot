@@ -91,27 +91,25 @@ func _find_repo_glb_replacement(node: Node) -> Dictionary:
 	if mi.mesh == null:
 		return {}
 	var nname := String(mi.name)
-	if nname == "Sky":
-		return {
-			"path": "res://Assets/Models/Enviroment/Islands/Eniroment_Sky.glb",
-			"mode": "sky_neg_radius",
-			"repo_radius": 23.31,
-		}
-	if nname == "Island_Massive" or nname.begins_with("Island_Massive_"):
-		return {
-			"path": "res://Assets/Models/Enviroment/Islands/Enviro_Ocean_Pieces_Massive_01.glb",
-			"mode": "exact",
-		}
-	if nname.begins_with("Island_Small"):
-		return {
-			"path": "res://Assets/Models/Enviroment/Islands/Enviro_Ocean_Pieces_01.glb",
-			"mode": "exact",
-		}
-	if nname.begins_with("Land_Cube"):
-		return {
-			"path": "res://Assets/Models/Enviroment/Islands/Eniroment_Land.glb",
-			"mode": "aabb_scale",
-		}
+	for rule_var in _rules.get("repo_mesh_replacements", []):
+		if not (rule_var is Dictionary):
+			continue
+		var r: Dictionary = rule_var
+		var pat := str(r.get("pattern", ""))
+		if pat.is_empty():
+			continue
+		var mtype := str(r.get("match", "equals"))
+		var matched := false
+		if mtype == "equals":
+			matched = (nname == pat)
+		elif mtype == "startswith":
+			matched = nname.begins_with(pat)
+		elif mtype == "equals_or_prefix":
+			matched = (nname == pat or nname.begins_with(pat + "_"))
+		elif mtype == "contains":
+			matched = (pat in nname)
+		if matched:
+			return r
 	return {}
 
 
@@ -279,48 +277,116 @@ func _build_one(cid: String) -> bool:
 			else:
 				CutsceneTrackCompiler.write_pos_rot_tracks(anim, "Actors/" + clean, rt_samp)
 
-		var rig_kind := str(cfg.get("rig_kind", "tato" if "tato" in scene_path.to_lower() else "enemy"))
+		var rig_catalog: Dictionary = CutsceneMaterialCompiler.get_rig_catalog(_rules)
+		var enemy_catalog: Dictionary = _rules.get("enemy_catalog", {})
+		var rig_kind := str(cfg.get("rig_kind", ""))
 		var actor_kind := str(cfg.get("kind", ""))
-		if actor_kind.is_empty():
-			if "tato" in scene_path.to_lower():
-				actor_kind = "tato"
+		var sl := scene_path.to_lower()
+		if rig_kind.is_empty():
+			if rig_catalog.has(actor_kind):
+				rig_kind = actor_kind
+			elif enemy_catalog.has(actor_kind):
+				rig_kind = "enemy"
 			else:
-				var sl := scene_path.to_lower()
-				actor_kind = "grassman" if "grassman" in sl else ("gummie" if "gummie" in sl else "parasite")
+				for rk in rig_catalog.keys():
+					var ascene := str((rig_catalog[rk] as Dictionary).get("actor_scene", "")).to_lower()
+					if not ascene.is_empty() and ascene == sl:
+						rig_kind = str(rk)
+						break
+				if rig_kind.is_empty():
+					for ek in enemy_catalog.keys():
+						var escene := str((enemy_catalog[ek] as Dictionary).get("actor_scene", "")).to_lower()
+						if (not escene.is_empty() and escene == sl) or (str(ek).to_lower() in sl):
+							rig_kind = "enemy"
+							if actor_kind.is_empty():
+								actor_kind = str(ek)
+							break
+				if rig_kind.is_empty():
+					rig_kind = "enemy" if ("enemy" in sl) else "hero"
+
+		var rspec: Dictionary = rig_catalog.get(rig_kind, {})
+		var role := str(rspec.get("role", "enemy" if (enemy_catalog.has(actor_kind) or rig_kind == "enemy") else "hero"))
+		if actor_kind.is_empty():
+			if role == "hero":
+				actor_kind = rig_kind
+			else:
+				for ek in enemy_catalog.keys():
+					var escene2 := str((enemy_catalog[ek] as Dictionary).get("actor_scene", "")).to_lower()
+					if (not escene2.is_empty() and escene2 == sl) or (str(ek).to_lower() in sl):
+						actor_kind = str(ek)
+						break
+				if actor_kind.is_empty() and not enemy_catalog.is_empty():
+					actor_kind = str(enemy_catalog.keys()[0])
 
 		var ac := CutsceneActorConfig.new()
 		ac.actor_name = clean
 		ac.kind = actor_kind
+		ac.rig_role = role
 		ac.root_scale = Vector3.ONE
 		if loaded_cutscene_libs.has(rig_kind):
 			ac.cutscene_library = loaded_cutscene_libs[rig_kind] as AnimationLibrary
 
-		if actor_kind == "tato":
+		if role == "hero":
 			var init_form := str(cfg.get("initial_form", "Base"))
-			var base_cands := ["Mat_GameBoy_Body_wounded", "Mat_GameBoy_Body"] if init_form == "Wounded" else ["Mat_GameBoy_Body"]
-			var face_cands := ["Mat_GameBoy_Face_wounded", "Mat_GameBoy_Face"] if init_form == "Wounded" else ["Mat_GameBoy_Face"]
 			ac.initial_form = init_form
-			ac.unshaded_base_bigarm = bool(cfg.get("unshaded_base_bigarm", mf_actor.get("unshaded_base_bigarm", false)))
 			ac.energy_aura_boost = float(cfg.get("energy_aura_boost", mf_actor.get("energy_aura_boost", 1.0)))
-			ac.shading_profiles = [
-				CutsceneMaterialCompiler.extract_shading_profile(mats_meta, base_cands, "Base", 0.523),
-				CutsceneMaterialCompiler.extract_shading_profile(mats_meta, face_cands, "Face", 0.418),
-				CutsceneMaterialCompiler.extract_shading_profile(mats_meta, ["Mat_GameBoy_Body_Hyper", "Mat_GameBoy_Body"], "Hyper", 0.523),
-				CutsceneMaterialCompiler.extract_shading_profile(mats_meta, ["Mat_GameBoy_Face_Hyper", "Mat_GameBoy_Face"], "HyperFace", 0.418),
-				CutsceneMaterialCompiler.extract_shading_profile(mats_meta, ["Mat_GameBoy_Body_SSJ1"], "SSJ1", 0.523),
-				CutsceneMaterialCompiler.extract_shading_profile(mats_meta, ["Mat_GameBoy_Body_SSJ2"], "SSJ2", 0.523),
-				CutsceneMaterialCompiler.extract_shading_profile(mats_meta, ["Mat_GameBoy_Body_SSJ3"], "SSJ3", 0.523),
-			]
+			ac.body_textures = (rspec.get("body_textures", {}) as Dictionary).duplicate()
+			ac.face_textures = (rspec.get("face_textures", {}) as Dictionary).duplicate()
+			ac.form_mesh_suffixes = (rspec.get("form_mesh_suffixes", {}) as Dictionary).duplicate()
+			ac.form_max_shadow_mix = (rspec.get("form_max_shadow_mix", {}) as Dictionary).duplicate()
+
+			var alias_arr := PackedStringArray()
+			for af in rspec.get("base_alias_forms", ["Base"]):
+				alias_arr.append(str(af))
+			ac.base_alias_forms = alias_arr
+
+			var vis_kws := PackedStringArray()
+			for vk in rspec.get("body_mesh_keywords", ["Body_MESH", "Hair_MESH"]):
+				vis_kws.append(str(vk))
+			ac.visible_mesh_keywords = vis_kws
+
+			var en_kws := PackedStringArray()
+			for ek_w in rspec.get("energy_mesh_keywords", []):
+				en_kws.append(str(ek_w))
+			ac.energy_mesh_keywords = en_kws
+
+			ac.unshaded_iris = bool(rspec.get("unshaded_iris", false))
+			var recolor_arr := PackedStringArray()
+			for rf in rspec.get("iris_recolor_forms", []):
+				recolor_arr.append(str(rf))
+			ac.iris_recolor_forms = recolor_arr
+
+			var rim_dict: Dictionary = {}
+			var raw_rims: Dictionary = rspec.get("form_rim_colors", {})
+			for rk_f in raw_rims.keys():
+				rim_dict[str(rk_f)] = CutsceneMaterialCompiler.color_from_arr(raw_rims[rk_f] as Array, CutsceneShadingScript.DEFAULT_RIM_COLOR)
+			ac.form_rim_colors = rim_dict
+
+			ac.unshaded_override_mesh = str(cfg.get("unshaded_override_mesh", mf_actor.get("unshaded_override_mesh", "")))
+			if ac.unshaded_override_mesh.is_empty() and bool(cfg.get("unshaded_override", mf_actor.get("unshaded_override", false))):
+				ac.unshaded_override_mesh = str(rspec.get("unshaded_override_mesh", ""))
+
+			var cands_by_slot: Dictionary = (rspec.get("material_candidates", {}) as Dictionary).duplicate()
+			var by_init: Dictionary = rspec.get("by_initial_form", {})
+			if by_init.has(init_form) and (by_init[init_form] is Dictionary):
+				var ov_slots: Dictionary = by_init[init_form]
+				for ov_k in ov_slots.keys():
+					cands_by_slot[ov_k] = ov_slots[ov_k]
+			var built_profiles: Array[CutsceneShadingProfile] = []
+			for slot_k in cands_by_slot.keys():
+				var slot_s := str(slot_k)
+				var def_thr := 0.418 if ("Face" in slot_s) else 0.523
+				built_profiles.append(CutsceneMaterialCompiler.extract_shading_profile(mats_meta, cands_by_slot[slot_k] as Array, slot_s, def_thr))
+			ac.shading_profiles = built_profiles
 		else:
-			var v := str(cfg.get("variant", "Green"))
+			var sp_spec: Dictionary = enemy_catalog.get(actor_kind, {})
+			var v := str(cfg.get("variant", sp_spec.get("default_variant", "")))
+			var det_en := CutsceneMaterialCompiler.detect_enemy_species_and_texture(actor_kind, v, _rules)
 			var en_cands: Array = []
-			if actor_kind == "grassman":
-				en_cands = ["Mat_GrassMan_%s_Body" % v, "Mat_GrassMan_%s" % v, "Mat_GrassMan_Green_Body", "Mat_GrassMan_Orange_Body", "Mat_GrassMan_Yellow"]
-			elif actor_kind == "gummie":
-				en_cands = ["Mat_Gummie_%s" % v, "Mat_Gummie_Red", "Mat_Gummie_Black", "Mat_Gummie_Pink"]
-			else:
-				en_cands = ["Mat_Parasite_%s" % v, "Mat_Parasite_Blue", "Mat_Parasite_Cyan"]
+			for tmpl in sp_spec.get("material_candidates", []):
+				en_cands.append(str(tmpl).replace("{variant}", v))
 			ac.variant = v
+			ac.texture_path = str(det_en.get("texture_path", ""))
 			ac.shading_profiles = [CutsceneMaterialCompiler.extract_shading_profile(mats_meta, en_cands, "Base", 0.523)]
 
 		cfg_res.actor_configs.append(ac)
@@ -468,23 +534,28 @@ func _build_one(cid: String) -> bool:
 		cfg_res.bone_attachments.append(CutsceneBoneAttachment.from_dict(batt_entry))
 
 	var form_swaps: Array = tl.get("form_swaps", _manifests.get(cid, {}).get("form_swaps", []))
+	var rig_cat_sw: Dictionary = CutsceneMaterialCompiler.get_rig_catalog(_rules)
 	for fs in form_swaps:
 		if not (fs is Dictionary):
 			continue
 		var fsd := fs as Dictionary
-		var ac_raw := str(fsd.get("actor", "Tato_Rig"))
+		var ac_raw := str(fsd.get("actor", ""))
+		if ac_raw.is_empty():
+			continue
 		var ac_clean := CutsceneTrackCompiler.clean_name(ac_raw)
 		var actor_inst := actor_nodes.get(ac_clean) as Node3D
 		var ac_cfg := actor_cfgs_by_raw.get(ac_raw, actor_cfgs_by_clean.get(ac_clean)) as CutsceneActorConfig
 		if actor_inst != null and ac_cfg != null:
-			var built_swaps: Array[CutsceneMaterialSwap] = _mat_compiler.build_tato_form_swaps(
+			var swap_meshes: Array = (rig_cat_sw.get(ac_cfg.kind, {}) as Dictionary).get("swap_mesh_names", [])
+			var built_swaps: Array[CutsceneMaterialSwap] = _mat_compiler.build_actor_form_swaps(
 				root,
 				actor_inst,
 				ac_cfg.initial_form,
-				str(fsd.get("to_form", "Hyper")),
+				str(fsd.get("to_form", "Alternate")),
 				float(fsd.get("time", -1.0)),
 				ac_cfg,
-				mat_cache
+				mat_cache,
+				swap_meshes
 			)
 			for sw in built_swaps:
 				cfg_res.material_swaps.append(sw)
@@ -507,7 +578,7 @@ func _build_one(cid: String) -> bool:
 	CutsceneTrackCompiler.build_lights(tl.get("lights", []), lights_dir, root, anim)
 
 	# 10. Visibility & Fade tracks + Static prop batching + Actor mesh/frustum optimization metadata
-	CutsceneTrackCompiler.build_visibility_tracks(tl.get("visibility", {}), tl.get("vis_parents", {}), clean_to_raw, actor_nodes, prop_node_map, root, anim)
+	CutsceneTrackCompiler.build_visibility_tracks(tl.get("visibility", {}), tl.get("vis_parents", {}), clean_to_raw, actor_nodes, prop_node_map, root, anim, actor_cfgs_by_clean)
 	CutsceneTrackCompiler.build_fade_tracks(tl.get("fade_objects", []), mats_meta, fade_rect, anim, _rules, _manifests, cid)
 	CutsceneMeshGeometry.batch_static_identical_children(props_dir, cams_dir, anim, cfg_res, root, cid, PROPS_DIR)
 	CutsceneTrackCompiler.populate_actor_used_meshes_and_windows(tl, anim, cfg_res, actor_nodes, actor_cfgs_by_raw, duration)
@@ -982,19 +1053,25 @@ func _load_crowd_pose_mesh(cid: String, pose_key: String, mirrored: bool, cache:
 
 
 func _build_crowds(crowd_static: Array, crowd_anim: Array, cam_meta: Dictionary, cid: String, crowds_dir: Node3D, root: Node3D, anim: Animation, mm_mat_cache: Dictionary, cfg_res: CutsceneConfig) -> void:
+	var enemy_cat: Dictionary = _rules.get("enemy_catalog", {})
+	var default_species := str(enemy_cat.keys()[0]) if not enemy_cat.is_empty() else "enemy"
 	var groups: Dictionary = {}
 	for item in crowd_static:
-		var mn := str(item.get("material", "Mat_GrassMan_Green_Body"))
-		var det_s := CutsceneMaterialCompiler.detect_enemy_species_and_texture("GrassMan", mn, _rules)
+		var mn := str(item.get("material", ""))
+		var item_name := str(item.get("name", ""))
+		var det_s := CutsceneMaterialCompiler.detect_enemy_species_and_texture(item_name, mn, _rules)
+		if det_s.is_empty():
+			det_s = CutsceneMaterialCompiler.detect_enemy_species_and_texture(default_species, mn, _rules)
 		var atlas_s := str(det_s.get("variant_atlas", ""))
 		var use_atlas_s := not atlas_s.is_empty() and ResourceLoader.exists(atlas_s)
-		var gkey_s := str(det_s.get("kind", "grassman")) if use_atlas_s else mn
+		var gkey_s := str(det_s.get("kind", default_species)) if use_atlas_s else mn
 		if not groups.has(gkey_s):
 			groups[gkey_s] = {"items": [], "use_atlas": use_atlas_s, "tex": atlas_s if use_atlas_s else ""}
 		(groups[gkey_s]["items"] as Array).append({
 			"item": item,
 			"variant_idx": int(det_s.get("variant_idx", 0)) if use_atlas_s else 0,
 			"mn": mn,
+			"item_name": item_name,
 		})
 
 	var idx := 0
@@ -1003,8 +1080,10 @@ func _build_crowds(crowd_static: Array, crowd_anim: Array, cam_meta: Dictionary,
 		var entries: Array = g_s["items"]
 		var use_atlas_s := bool(g_s["use_atlas"])
 		idx += 1
-		var mn0 := str((entries[0] as Dictionary)["mn"])
-		var pair := _get_enemy_mesh_and_tex("GrassMan", mn0)
+		var ent0 := entries[0] as Dictionary
+		var mn0 := str(ent0["mn"])
+		var name0 := str(ent0["item_name"])
+		var pair := _get_enemy_mesh_and_tex(name0 if not name0.is_empty() else default_species, mn0)
 		var mesh_res: Mesh = pair[0]
 		var tex_path: String = str(g_s["tex"]) if use_atlas_s else str(pair[1])
 		if mesh_res == null:
@@ -1045,9 +1124,12 @@ func _build_crowds(crowd_static: Array, crowd_anim: Array, cam_meta: Dictionary,
 		var anim_groups: Dictionary = {}
 		var pose_mesh_cache: Dictionary = {}
 		for item in crowd_anim:
-			var mn := str(item.get("material", "Mat_GrassMan_Green_Body"))
-			var det_a := CutsceneMaterialCompiler.detect_enemy_species_and_texture(str(item.get("name", "GrassMan")), mn, _rules)
-			var kind_a := str(det_a.get("kind", "grassman"))
+			var mn := str(item.get("material", ""))
+			var item_name := str(item.get("name", ""))
+			var det_a := CutsceneMaterialCompiler.detect_enemy_species_and_texture(item_name, mn, _rules)
+			if det_a.is_empty():
+				det_a = CutsceneMaterialCompiler.detect_enemy_species_and_texture(default_species, mn, _rules)
+			var kind_a := str(det_a.get("kind", default_species))
 			var atlas_a := str(det_a.get("variant_atlas", ""))
 			var use_atlas_a := not atlas_a.is_empty() and ResourceLoader.exists(atlas_a)
 			var pkey := str(item.get("pose_mesh", ""))
@@ -1065,10 +1147,11 @@ func _build_crowds(crowd_static: Array, crowd_anim: Array, cam_meta: Dictionary,
 			var g_items: Array = ag["items"]
 			var use_atlas_a := bool(ag["use_atlas"])
 			var item0: Dictionary = g_items[0]
-			var mn := str(item0.get("material", "Mat_GrassMan_Green_Body"))
+			var mn := str(item0.get("material", ""))
+			var item0_name := str(item0.get("name", default_species))
 			var pkey := str(item0.get("pose_mesh", ""))
 			var mir := bool(item0.get("mirrored", false))
-			var pair := _get_enemy_mesh_and_tex("GrassMan", mn)
+			var pair := _get_enemy_mesh_and_tex(item0_name, mn)
 			var tex_path: String = str(ag["atlas"]) if use_atlas_a else str(pair[1])
 			var shared_mesh: Mesh = _load_crowd_pose_mesh(cid, pkey, mir, pose_mesh_cache) if not pkey.is_empty() else pair[0]
 			if not pkey.is_empty() and shared_mesh == null:

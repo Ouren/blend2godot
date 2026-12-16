@@ -42,7 +42,7 @@ uniform float opacity : hint_range(0.0, 1.0) = 1.0;
 // 0.0 = standard alpha blend; 1.0 = pure additive (via blend_premul_alpha with ALPHA=0)
 uniform float additive_mix : hint_range(0.0, 1.0) = 0.0;
 
-// Rain streak mode (Milestone_03): wraps Y inside camera box using INSTANCE_CUSTOM
+// Rain streak mode: wraps Y inside camera box using INSTANCE_CUSTOM
 uniform float rain_speed = 0.0;
 uniform float rain_box_height = 24.0;
 

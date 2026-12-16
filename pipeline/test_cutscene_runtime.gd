@@ -169,8 +169,13 @@ func _test_cutscene_scene(cid: String) -> void:
 			_check(asp != null and asp.stream != null, "%s/audio_%d_player" % [cid, ai], str(cue.player_path))
 			_check(cue.start <= cue.end, "%s/audio_%d_window" % [cid, ai])
 
-	# 9. Full playback lifecycle on Milestone_01 and Milestone_04
-	if cid in ["Milestone_01", "Milestone_04"]:
+	var lifecycle_cids: Array[String] = []
+	var all_ids := CutsceneCatalogScript.get_ids()
+	for idx in mini(all_ids.size(), 2):
+		lifecycle_cids.append(str(all_ids[idx]))
+
+	# 9. Full playback lifecycle on up to the first two cataloged cutscenes
+	if cid in lifecycle_cids:
 		var sig_stats := {"finished": 0, "skipped_last": false, "time_updates": 0}
 		ctrl.cutscene_finished.connect(func(was_skipped: bool) -> void:
 			sig_stats["finished"] += 1
@@ -220,72 +225,74 @@ func _test_cutscene_scene(cid: String) -> void:
 		_check(int(sig_stats["finished"]) == 1 and not bool(sig_stats["skipped_last"]) and not ctrl.is_actively_playing(), "%s/natural_finish" % cid, "fin=%d t=%.3f" % [int(sig_stats["finished"]), ctrl.get_current_time()])
 
 		# 9.5. Prewarm interruption regression via public seam
-		if cid == "Milestone_01":
+		if not lifecycle_cids.is_empty() and cid == lifecycle_cids[0]:
 			ctrl.restart()
 			var st_pw := ctrl.get_playback_state()
-			_check(bool(st_pw["is_prewarming"]), "Milestone_01/prewarm_active_on_restart")
+			_check(bool(st_pw["is_prewarming"]), "%s/prewarm_active_on_restart" % cid)
 			ctrl.restart()
 			st_pw = ctrl.get_playback_state()
-			_check(bool(st_pw["is_prewarming"]) and int(st_pw["prewarm_frames_left"]) == 2, "Milestone_01/restart_during_prewarm")
-			ctrl.seek_deterministic(2.0)
+			_check(bool(st_pw["is_prewarming"]) and int(st_pw["prewarm_frames_left"]) == 2, "%s/restart_during_prewarm" % cid)
+			ctrl.seek_deterministic(minf(2.0, ctrl.get_duration() * 0.5))
 			await process_frame
-			_check(not ctrl.is_prewarming() and absf(ctrl.get_current_time() - 2.0) < 0.01 and not ctrl.is_actively_playing(), "Milestone_01/seek_cancels_prewarm")
+			_check(not ctrl.is_prewarming() and absf(ctrl.get_current_time() - minf(2.0, ctrl.get_duration() * 0.5)) < 0.01 and not ctrl.is_actively_playing(), "%s/seek_cancels_prewarm" % cid)
 			ctrl.start_playback()
 			sig_stats["finished"] = 0
 			ctrl.skip()
 			await process_frame
-			_check(not ctrl.is_prewarming() and int(sig_stats["finished"]) == 1, "Milestone_01/skip_cancels_prewarm")
+			_check(not ctrl.is_prewarming() and int(sig_stats["finished"]) == 1, "%s/skip_cancels_prewarm" % cid)
 			ctrl.start_playback()
 
-	# 10. Milestone_04 Hyper swap regression checks via public material-swap seam
-	if cid == "Milestone_04":
-		var hyper_cfg_cnt := ctrl.get_configured_material_swap_count("hyper")
-		_check(hyper_cfg_cnt >= 4, "Milestone_04/hyper_swaps_configured", "cnt=%d" % hyper_cfg_cnt)
-		ctrl.seek_deterministic(19.5)
-		_check(ctrl.get_active_material_swap_count("hyper") == hyper_cfg_cnt, "Milestone_04/hyper_on_19_5")
-		ctrl.seek_deterministic(5.0)
-		_check(ctrl.get_active_material_swap_count("hyper") == 0, "Milestone_04/hyper_off_5_0")
-		ctrl.seek_deterministic(20.0)
-		ctrl.restart()
-		await _wait_prewarm_done(ctrl)
-		_check(ctrl.get_active_material_swap_count("hyper") == 0, "Milestone_04/hyper_reset_on_restart")
+	# 10. Dynamic material swap regression checks via public material-swap seam
+	if cfg != null and not cfg.material_swaps.is_empty():
+		var first_sw: CutsceneMaterialSwap = null
+		for sw in cfg.material_swaps:
+			if sw != null and sw.swap_time >= 0.0:
+				first_sw = sw
+				break
+		if first_sw != null:
+			var tag := first_sw.tag
+			var tag_cfg_cnt := ctrl.get_configured_material_swap_count(tag)
+			_check(tag_cfg_cnt >= 1, "%s/swaps_configured_%s" % [cid, tag], "cnt=%d" % tag_cfg_cnt)
+			ctrl.seek_deterministic(minf(first_sw.swap_time + 0.2, ctrl.get_duration()))
+			_check(ctrl.get_active_material_swap_count(tag) >= 1, "%s/swap_on_%s" % [cid, tag])
+			ctrl.seek_deterministic(maxf(0.0, first_sw.swap_time - 0.5))
+			_check(ctrl.get_active_material_swap_count(tag) == 0, "%s/swap_off_%s" % [cid, tag])
+			ctrl.seek_deterministic(minf(first_sw.swap_time + 0.2, ctrl.get_duration()))
+			ctrl.restart()
+			await _wait_prewarm_done(ctrl)
+			_check(ctrl.get_active_material_swap_count(tag) == 0, "%s/swap_reset_on_restart_%s" % [cid, tag])
 
-	# 10b. Active-window actor gating & animated crowd MultiMesh checks on Milestone_01
-	if cid == "Milestone_01":
-		ctrl.seek_deterministic(0.0)
-		var d0 := ctrl.get_runtime_diagnostics()
-		ctrl.seek_deterministic(5.0)
-		var d5 := ctrl.get_runtime_diagnostics()
-		_check(int(d0["active_skeletons"]) < 6 or int(d5["active_skeletons"]) <= 6, "Milestone_01/active_windows_prune_or_track", "d0=%s d5=%s" % [str(d0["active_skeletons"]), str(d5["active_skeletons"])])
-		var crowds_node := ctrl.get_node_or_null("Crowds")
-		var crowd_mmis: Array[MultiMeshInstance3D] = []
-		var total_crowd_inst := 0
-		if crowds_node != null:
-			for ch in crowds_node.get_children():
-				if ch is MultiMeshInstance3D and String(ch.name).begins_with("CrowdAnimated_"):
-					var cmmi := ch as MultiMeshInstance3D
-					if cmmi.multimesh != null:
-						total_crowd_inst += cmmi.multimesh.instance_count
-						crowd_mmis.append(cmmi)
-		if _check(not crowd_mmis.is_empty() and total_crowd_inst >= 80, "Milestone_01/batched_animated_crowd", "total=%d" % total_crowd_inst):
-			var first_vis_pos: Dictionary = {}
-			var max_crowd_move := 0.0
-			for sample_t in [3.5, 3.8, 4.1, 4.4, 8.0, 10.0, 12.0, 14.0]:
-				ctrl.seek_deterministic(sample_t)
-				for cmmi in crowd_mmis:
-					if cmmi.is_visible_in_tree():
-						var pos := cmmi.multimesh.get_instance_transform(0).origin
-						if not first_vis_pos.has(cmmi):
-							first_vis_pos[cmmi] = pos
-						else:
-							max_crowd_move = maxf(max_crowd_move, (first_vis_pos[cmmi] as Vector3).distance_to(pos))
-			_check(max_crowd_move > 0.01, "Milestone_01/batched_crowd_moves", "dist=%.3f" % max_crowd_move)
-		if cfg != null and not cfg.crowd_tracks.is_empty() and cfg.crowd_tracks[0].times.size() >= 2:
-			var ctimes := cfg.crowd_tracks[0].times
-			var min_dt := 999.0
-			for ci in range(1, ctimes.size()):
-				min_dt = minf(min_dt, ctimes[ci] - ctimes[ci - 1])
-			_check(min_dt <= (1.0 / 59.0), "Milestone_01/crowd_track_60hz", "min_dt=%.5f" % min_dt)
+	# 10b. Active-window actor gating & animated crowd MultiMesh checks when present
+	var crowds_node := ctrl.get_node_or_null("Crowds")
+	var crowd_mmis: Array[MultiMeshInstance3D] = []
+	var total_crowd_inst := 0
+	if crowds_node != null:
+		for ch in crowds_node.get_children():
+			if ch is MultiMeshInstance3D and String(ch.name).begins_with("CrowdAnimated_"):
+				var cmmi := ch as MultiMeshInstance3D
+				if cmmi.multimesh != null:
+					total_crowd_inst += cmmi.multimesh.instance_count
+					crowd_mmis.append(cmmi)
+	if not crowd_mmis.is_empty():
+		var first_vis_pos: Dictionary = {}
+		var max_crowd_move := 0.0
+		for frac in [0.15, 0.30, 0.45, 0.60, 0.75, 0.90]:
+			ctrl.seek_deterministic(ctrl.get_duration() * frac)
+			for cmmi in crowd_mmis:
+				if cmmi.is_visible_in_tree():
+					var pos := cmmi.multimesh.get_instance_transform(0).origin
+					if not first_vis_pos.has(cmmi):
+						first_vis_pos[cmmi] = pos
+					else:
+						max_crowd_move = maxf(max_crowd_move, (first_vis_pos[cmmi] as Vector3).distance_to(pos))
+		_check(total_crowd_inst >= 1, "%s/batched_animated_crowd" % cid, "total=%d" % total_crowd_inst)
+		_check(max_crowd_move > 0.01, "%s/batched_crowd_moves" % cid, "dist=%.3f" % max_crowd_move)
+	if cfg != null and not cfg.crowd_tracks.is_empty() and cfg.crowd_tracks[0].times.size() >= 2:
+		var ctimes := cfg.crowd_tracks[0].times
+		var min_dt := 999.0
+		for ci in range(1, ctimes.size()):
+			min_dt = minf(min_dt, ctimes[ci] - ctimes[ci - 1])
+		_check(min_dt <= (1.0 / 59.0), "%s/crowd_track_60hz" % cid, "min_dt=%.5f" % min_dt)
 
 	# 11. Zero orphan-node leak check
 	ctrl.cleanup_and_free()
@@ -313,22 +320,26 @@ func _test_overlay_contract() -> void:
 		comp_log.append([id, skipped])
 	)
 
-	var ok1 := ov.play_cutscene(CutsceneCatalogScript.scene_path_for("Milestone_01"), "Milestone_01")
-	_check(ok1 and ov.get_controller() != null, "Overlay/play_first")
-	for _f in 4:
+	var all_ids := CutsceneCatalogScript.get_ids()
+	if not all_ids.is_empty():
+		var cid0 := str(all_ids[0])
+		var cid1 := str(all_ids[1]) if all_ids.size() > 1 else cid0
+		var ok1 := ov.play_cutscene(CutsceneCatalogScript.scene_path_for(cid0), cid0)
+		_check(ok1 and ov.get_controller() != null, "Overlay/play_first")
+		for _f in 4:
+			await process_frame
+		ov.get_controller().skip()
 		await process_frame
-	ov.get_controller().skip()
-	await process_frame
-	await process_frame
-	_check(comp_log.size() == 1 and str(comp_log[0][0]) == "Milestone_01" and bool(comp_log[0][1]), "Overlay/skip_signal")
-	_check(ov.get_controller() == null, "Overlay/cleared_after_finish")
+		await process_frame
+		_check(comp_log.size() == 1 and str(comp_log[0][0]) == cid0 and bool(comp_log[0][1]), "Overlay/skip_signal")
+		_check(ov.get_controller() == null, "Overlay/cleared_after_finish")
 
-	var ok2 := ov.play_cutscene(CutsceneCatalogScript.scene_path_for("Milestone_04"), "Milestone_04")
-	_check(ok2 and ov.get_controller() != null, "Overlay/play_second")
-	for _f in 4:
-		await process_frame
-	ov.clear_cutscene()
-	_check(ov.get_controller() == null, "Overlay/clear_cutscene")
+		var ok2 := ov.play_cutscene(CutsceneCatalogScript.scene_path_for(cid1), cid1)
+		_check(ok2 and ov.get_controller() != null, "Overlay/play_second")
+		for _f in 4:
+			await process_frame
+		ov.clear_cutscene()
+		_check(ov.get_controller() == null, "Overlay/clear_cutscene")
 
 	var ok_bad := ov.play_cutscene("res://Cutscenes/Scenes/DoesNotExist.tscn", "Bad")
 	_check(not ok_bad, "Overlay/missing_scene_returns_false")
@@ -353,9 +364,11 @@ func _test_launcher_contract() -> void:
 	await process_frame
 	await process_frame
 
-	_check(dbg.get_cutscene_button_count() == CutsceneCatalogScript.get_ids().size(), "Launcher/catalog_button_count", "count=%d" % dbg.get_cutscene_button_count())
+	var all_ids := CutsceneCatalogScript.get_ids()
+	_check(dbg.get_cutscene_button_count() == all_ids.size(), "Launcher/catalog_button_count", "count=%d" % dbg.get_cutscene_button_count())
 	dbg.set_overlay_mode(false)
-	_check(dbg.launch_cutscene("Milestone_01"), "Launcher/launch_returns_true")
+	var first_cid := str(all_ids[0]) if not all_ids.is_empty() else ""
+	_check(not first_cid.is_empty() and dbg.launch_cutscene(first_cid), "Launcher/launch_returns_true")
 	var ctrl: CutsceneController = dbg.get_active_controller()
 	_check(ctrl != null, "Launcher/launch_standalone")
 	if ctrl != null:
@@ -404,9 +417,12 @@ func _test_launcher_contract() -> void:
 func _test_deep_module_seams() -> void:
 	# 1. CutsceneCatalog
 	var ids: PackedStringArray = CutsceneCatalogScript.get_ids()
-	_check(ids.size() == 5 and CutsceneCatalogScript.has_id("JourneyMode_Start"), "Seam/Catalog_ids")
-	_check(CutsceneCatalogScript.scene_path_for("Milestone_02") == "res://Cutscenes/Scenes/Milestone_02.tscn", "Seam/Catalog_scene_path")
-	_check(CutsceneCatalogScript.label_for("JourneyMode_Start") == "Journey Intro", "Seam/Catalog_label")
+	_check(ids.size() >= 1, "Seam/Catalog_non_empty")
+	if not ids.is_empty():
+		var cid0 := str(ids[0])
+		_check(CutsceneCatalogScript.has_id(cid0), "Seam/Catalog_has_first_id")
+		_check(CutsceneCatalogScript.scene_path_for(cid0) == "res://Cutscenes/Scenes/%s.tscn" % cid0 or ResourceLoader.exists(CutsceneCatalogScript.scene_path_for(cid0)), "Seam/Catalog_scene_path")
+		_check(not CutsceneCatalogScript.label_for(cid0).is_empty(), "Seam/Catalog_label")
 
 	# 2. CutsceneShading rim curve regimes + enemy detection + MultiMesh material cache
 	var c_low: Dictionary = CutsceneShadingScript.resolve_rim_curve(0.8, 0.94)
@@ -422,29 +438,51 @@ func _test_deep_module_seams() -> void:
 	var mc_ok: bool = mc.init_from_dicts(rules, {}, true)
 	_check(mc_ok, "Seam/MaterialCompiler_init")
 
-	var det_g: Dictionary = CutsceneMaterialCompiler.detect_enemy_species_and_texture("Gummie_Enemy", "Mat_Gummie_Red", rules)
-	_check(str(det_g.get("kind", "")) == "gummie" and str(det_g.get("variant", "")) == "Red", "Seam/MaterialCompiler_enemy_detect")
-
+	var first_cid := str(ids[0]) if not ids.is_empty() else "TestCutscene"
 	var mm_cache := {}
-	var m1: ShaderMaterial = mc.get_or_create_multimesh_material(str(det_g["texture_path"]), "Milestone_04", mm_cache)
-	var m2: ShaderMaterial = mc.get_or_create_multimesh_material(str(det_g["texture_path"]), "Milestone_04", mm_cache)
-	_check(m1 != null and m1 == m2 and mm_cache.size() == 1, "Seam/MaterialCompiler_mm_cache_reuse")
-	_check(
-		CutsceneMaterialCompiler.get_enemy_impostor_cell("grassman", "Green", rules) == 0
-		and CutsceneMaterialCompiler.get_enemy_impostor_cell("parasite", "Purple", rules) == 11,
-		"Seam/MaterialCompiler_impostor_cells"
-	)
-	var imp_m: ShaderMaterial = mc.get_or_create_impostor_material("Milestone_04", mm_cache)
-	_check(imp_m != null and mc.get_or_create_impostor_material("Milestone_04", mm_cache) == imp_m, "Seam/MaterialCompiler_impostor_mat_cache")
+	var ecat: Dictionary = rules.get("enemy_catalog", {})
+	var m1: ShaderMaterial = null
+	if not ecat.is_empty():
+		var sp0 := str(ecat.keys()[0])
+		var spec0: Dictionary = ecat[sp0]
+		var vars0: Array = spec0.get("variants", [])
+		var v0_name := str((vars0[0] as Dictionary).get("name", "")) if not vars0.is_empty() else ""
+		var det_e: Dictionary = CutsceneMaterialCompiler.detect_enemy_species_and_texture(sp0, v0_name, rules)
+		_check(str(det_e.get("kind", "")) == sp0 and str(det_e.get("variant", "")) == v0_name, "Seam/MaterialCompiler_enemy_detect")
+		m1 = mc.get_or_create_multimesh_material(str(det_e.get("texture_path", "")), first_cid, mm_cache)
+		var m2: ShaderMaterial = mc.get_or_create_multimesh_material(str(det_e.get("texture_path", "")), first_cid, mm_cache)
+		_check(m1 != null and m1 == m2 and mm_cache.size() == 1, "Seam/MaterialCompiler_mm_cache_reuse")
+		_check(CutsceneMaterialCompiler.get_enemy_impostor_cell(sp0, v0_name, rules) == int(spec0.get("atlas_row", 0)) * 4, "Seam/MaterialCompiler_impostor_cells")
+		var imp_m: ShaderMaterial = mc.get_or_create_impostor_material(first_cid, mm_cache)
+		_check(imp_m != null and mc.get_or_create_impostor_material(first_cid, mm_cache) == imp_m, "Seam/MaterialCompiler_impostor_mat_cache")
+		var expected_imp_count := 0
+		for ek in ecat.keys():
+			expected_imp_count += ((ecat[ek] as Dictionary).get("variants", []) as Array).size()
+		var imp_vars: Array[Dictionary] = CutsceneMaterialCompiler.get_impostor_variants(rules)
+		_check(imp_vars.size() == expected_imp_count, "Seam/MaterialCompiler_impostor_variants", "got=%d exp=%d" % [imp_vars.size(), expected_imp_count])
+	else:
+		m1 = mc.get_or_create_multimesh_material("", first_cid, mm_cache)
+		_check(m1 != null, "Seam/MaterialCompiler_mm_fallback")
 
-	var imp_vars: Array[Dictionary] = CutsceneMaterialCompiler.get_impostor_variants(rules)
-	_check(imp_vars.size() == 12, "Seam/MaterialCompiler_12_impostor_variants", "got=%d" % imp_vars.size())
-	var sky_rule: Dictionary = CutsceneMaterialCompiler.match_exact_or_prefix_rule("Sky", "MAT_ENV_Sky", rules)
-	_check(str(sky_rule.get("kind", "")) == "sky", "Seam/MaterialCompiler_match_sky")
-	var vfx_rule: Dictionary = CutsceneMaterialCompiler.match_vfx_override("Mat_Explosion.001", rules)
-	_check(not vfx_rule.is_empty(), "Seam/MaterialCompiler_match_vfx")
-	var fb_rule: Dictionary = CutsceneMaterialCompiler.match_texture_fallback("Island_Grass", "Mat_Grass_01", rules)
-	_check(not str(fb_rule.get("path", "")).is_empty(), "Seam/MaterialCompiler_match_fallback")
+	var ex_rules: Array = rules.get("exact_or_prefix_rules", [])
+	if not ex_rules.is_empty():
+		var r0 := ex_rules[0] as Dictionary
+		var pat0 := str(r0.get("pattern", ""))
+		var matched_r := CutsceneMaterialCompiler.match_exact_or_prefix_rule(str(r0.get("alt_node_equals", "")), pat0, rules)
+		_check(str(matched_r.get("kind", "")) == str(r0.get("kind", "")), "Seam/MaterialCompiler_match_exact_or_prefix")
+
+	var vfx_rules: Array = rules.get("vfx_overrides", [])
+	if not vfx_rules.is_empty():
+		var vr0 := vfx_rules[0] as Dictionary
+		var vr_probe := str(vr0.get("exact", vr0.get("pattern", "")))
+		var vfx_rule := CutsceneMaterialCompiler.match_vfx_override(vr_probe, rules, first_cid)
+		_check(not vfx_rule.is_empty(), "Seam/MaterialCompiler_match_vfx")
+
+	var fb_rules: Array = rules.get("texture_fallbacks", [])
+	if not fb_rules.is_empty():
+		var fb0 := fb_rules[0] as Dictionary
+		var fb_rule := CutsceneMaterialCompiler.match_texture_fallback(str(fb0.get("alt_node_pattern", "")), str(fb0.get("pattern", "")), rules)
+		_check(not str(fb_rule.get("path", "")).is_empty(), "Seam/MaterialCompiler_match_fallback")
 
 	var bad_toon := mc.make_toon_material("", null, Color.BLACK, false)
 	bad_toon.set_shader_parameter(&"use_base_tex", 1.0)
@@ -469,7 +507,7 @@ func _test_deep_module_seams() -> void:
 
 	var att_anim := CutsceneBoneAttScript.from_dict({
 		"node": "PropsVFX/Phone",
-		"actor": "Tato_Rig",
+		"actor": "Hero_Rig",
 		"bone": "hand.R",
 		"local_track": {
 			"times": [1.0, 3.0],
@@ -576,24 +614,25 @@ func _test_deep_module_seams() -> void:
 	_check(not CutsceneSceneValidator.validate_scene_budgets("TestCid", 200000, 1024, 1024, 1024, 100000, 100000), "Seam/Validator_budget_fail")
 
 	# 7. CutsceneController _exit_tree() audio cleanup
-	var ctrl_ps := load(CutsceneCatalogScript.scene_path_for("Milestone_04")) as PackedScene
-	if _check(ctrl_ps != null, "Seam/Controller_load_M4"):
-		var c_inst := ctrl_ps.instantiate() as CutsceneController
-		c_inst.qa_mode = true
-		c_inst.autostart = false
-		get_root().add_child(c_inst)
-		await process_frame
-		c_inst.seek_deterministic(0.2)
-		c_inst.resume_playback()
-		c_inst.step_playback(1.0 / 60.0)
-		get_root().remove_child(c_inst)
-		var any_playing := false
-		for ch in c_inst.get_node("Audio").get_children():
-			if ch is AudioStreamPlayer and (ch as AudioStreamPlayer).playing:
-				any_playing = true
-		_check(not any_playing, "Seam/Controller_exit_tree_stops_audio")
-		c_inst.cleanup_and_free()
-		await process_frame
-		await process_frame
-		OS.delay_msec(40)
-		await process_frame
+	if not ids.is_empty():
+		var ctrl_ps := load(CutsceneCatalogScript.scene_path_for(str(ids[0]))) as PackedScene
+		if _check(ctrl_ps != null, "Seam/Controller_load_first"):
+			var c_inst := ctrl_ps.instantiate() as CutsceneController
+			c_inst.qa_mode = true
+			c_inst.autostart = false
+			get_root().add_child(c_inst)
+			await process_frame
+			c_inst.seek_deterministic(0.2)
+			c_inst.resume_playback()
+			c_inst.step_playback(1.0 / 60.0)
+			get_root().remove_child(c_inst)
+			var any_playing := false
+			for ch in c_inst.get_node("Audio").get_children():
+				if ch is AudioStreamPlayer and (ch as AudioStreamPlayer).playing:
+					any_playing = true
+			_check(not any_playing, "Seam/Controller_exit_tree_stops_audio")
+			c_inst.cleanup_and_free()
+			await process_frame
+			await process_frame
+			OS.delay_msec(40)
+			await process_frame

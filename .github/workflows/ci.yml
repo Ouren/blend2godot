@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  python-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python-version: ["3.11"]
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install numpy pillow
+
+      - name: Syntax-check Python files
+        run: python -c "import pathlib, py_compile; files = [pathlib.Path('install.py')] + sorted(pathlib.Path('pipeline').glob('*.py')); [py_compile.compile(str(f), doraise=True) for f in files]; print(f'Compiled {len(files)} Python files OK')"
+
+      - name: Run Python unit tests
+        run: python -m unittest discover -s pipeline -p "test_*.py" -v

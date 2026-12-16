@@ -3,7 +3,7 @@
 ## 1. Per-Species 2×2 Variant Atlases (4 Draw Calls -> 1)
 
 - Run `python bake_enemy_atlases.py` to pack all 4 color variants (`200x200` each -> `400x400` 2×2 RGBA) per species into `TEX_<Species>_Atlas.png` (declare `"variant_atlas"` on each `enemy_catalog` entry in `material_rules.json`).
-- **Lookup priority pitfall**: in `detect_enemy_species_and_texture()`, always match variant names against `mat_name` **before** `src_name`. Blender instances named `GrassMan_Green.005` frequently carry `Mat_GrassMan_Orange_Body` or `Mat_GrassMan_Yellow`.
+- **Lookup priority pitfall**: in `detect_enemy_species_and_texture()`, always match variant names against `mat_name` **before** `src_name`. Blender instances named `Goblin_Green.005` frequently carry `Mat_Goblin_Orange_Body` or `Mat_Goblin_Yellow`.
 - In `cutscene_toon.gdshader` and `cutscene_multimesh_fx.gdshader`, pass variant index `0..3` in `INSTANCE_CUSTOM.w` (copied to a `varying float` in `vertex()`) and remap UVs into `(clamp(fract(uv), 0.002, 0.998) + q_off) * 0.5`.
 
 ## 2. GeoNodes Merging & Impostor Partitioning

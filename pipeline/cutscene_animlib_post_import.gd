@@ -4,66 +4,85 @@ extends EditorScenePostImport
 const CutsceneTrackCompiler = preload("res://Tools/CutscenePipeline/cutscene_track_compiler.gd")
 const MATERIAL_RULES_PATH := "res://Tools/CutscenePipeline/material_rules.json"
 
-const TATO_SKEL := "Tato_Rig/Skeleton3D"
-const TATO_MORPH_TARGETS := [
-	"Tato_Rig/Skeleton3D/Tato_Body_MESH",
-	"Tato_Rig/Skeleton3D/Tato_Body_MESH_SSJ1",
-	"Tato_Rig/Skeleton3D/Tato_Body_MESH_SSJ2",
-	"Tato_Rig/Skeleton3D/Tato_Body_MESH_SSJ3",
-	"Tato_Rig/Skeleton3D/Tato_BackEnergy",
-	"Tato_Rig/Skeleton3D/Tato_BackEnergy_SSJ1",
-	"Tato_Rig/Skeleton3D/Tato_BackEnergy_SSJ2",
-	"Tato_Rig/Skeleton3D/Tato_BackEnergy_SSJ3",
-]
 
-const ENEMY_SKEL := "Enemy_Rig/Skeleton3D"
-const ENEMY_MORPH_TARGETS := [
-	"Enemy_Rig/Skeleton3D/GrassMan_MESH",
-	"Enemy_Rig/Skeleton3D/Gummie_MESH",
-	"Enemy_Rig/Skeleton3D/Parasite_MESH",
-]
+func _resolve_rig_import_config(src_path: String) -> Dictionary:
+	var lower_src := src_path.to_lower()
+	var target_skel := "Skeleton3D"
+	var is_enemy := ("_enemy_anim.glb" in lower_src) or ("enemy" in lower_src)
+	var default_morphs: Array[String] = []
+	var species_map: Dictionary = {}
+	if not FileAccess.file_exists(MATERIAL_RULES_PATH):
+		return {
+			"target_skel": target_skel,
+			"is_enemy": is_enemy,
+			"defaults": default_morphs,
+			"species": species_map,
+		}
 
+	var parsed = JSON.parse_string(FileAccess.get_file_as_string(MATERIAL_RULES_PATH))
+	if not (parsed is Dictionary):
+		return {
+			"target_skel": target_skel,
+			"is_enemy": is_enemy,
+			"defaults": default_morphs,
+			"species": species_map,
+		}
 
-func _load_morph_targets(is_enemy: bool) -> Dictionary:
-	var fallback_list := ENEMY_MORPH_TARGETS if is_enemy else TATO_MORPH_TARGETS
-	var species_map := {}
-	if FileAccess.file_exists(MATERIAL_RULES_PATH):
-		var parsed = JSON.parse_string(FileAccess.get_file_as_string(MATERIAL_RULES_PATH))
-		if parsed is Dictionary:
-			if is_enemy:
-				var cat: Dictionary = parsed.get("enemy_catalog", {})
-				var resolved: Array[String] = []
-				for k in cat.keys():
-					var ent: Dictionary = cat[k]
-					var mpath := str(ent.get("morph_mesh", ""))
-					if not mpath.is_empty():
-						resolved.append(mpath)
-						species_map[str(k)] = [mpath]
-				if not resolved.is_empty():
-					return {"defaults": resolved, "species": species_map}
-			else:
-				var tf: Dictionary = parsed.get("tato_forms", {})
-				var t_targets: Array = tf.get("morph_targets", [])
-				if not t_targets.is_empty():
-					var resolved_t: Array[String] = []
-					for m in t_targets:
-						resolved_t.append(str(m))
-					return {"defaults": resolved_t, "species": {}}
-	return {"defaults": fallback_list, "species": {
-		"grassman": ["Enemy_Rig/Skeleton3D/GrassMan_MESH"],
-		"gummie": ["Enemy_Rig/Skeleton3D/Gummie_MESH"],
-		"parasite": ["Enemy_Rig/Skeleton3D/Parasite_MESH"],
-	}}
+	var rules: Dictionary = parsed
+	var rig_catalog: Dictionary = rules.get("rig_catalog", {})
+	var matched_key := ""
+	for rk in rig_catalog.keys():
+		var rspec: Dictionary = rig_catalog[rk]
+		var rk_low := str(rk).to_lower()
+		var title_low := str(rspec.get("title", rk)).to_lower()
+		if ("_%s_anim.glb" % title_low) in lower_src or ("_%s_anim.glb" % rk_low) in lower_src:
+			matched_key = str(rk)
+			break
+	if matched_key.is_empty():
+		var want_role := "enemy" if ("enemy" in lower_src) else "hero"
+		for rk in rig_catalog.keys():
+			var rspec2: Dictionary = rig_catalog[rk]
+			if str(rspec2.get("role", "")) == want_role:
+				matched_key = str(rk)
+				break
+	if matched_key.is_empty() and not rig_catalog.is_empty():
+		matched_key = str(rig_catalog.keys()[0])
+
+	var matched_spec: Dictionary = rig_catalog.get(matched_key, {})
+	if not matched_spec.is_empty():
+		target_skel = str(matched_spec.get("skeleton_path", "Skeleton3D"))
+		is_enemy = str(matched_spec.get("role", "enemy" if is_enemy else "hero")) == "enemy"
+
+	if is_enemy:
+		var cat: Dictionary = rules.get("enemy_catalog", {})
+		for k in cat.keys():
+			var ent: Dictionary = cat[k]
+			var mpath := str(ent.get("morph_mesh", ""))
+			if not mpath.is_empty():
+				default_morphs.append(mpath)
+				species_map[str(k)] = [mpath]
+	else:
+		for m in matched_spec.get("morph_targets", []):
+			var ms := str(m)
+			if not ms.is_empty():
+				default_morphs.append(ms)
+
+	return {
+		"target_skel": target_skel,
+		"is_enemy": is_enemy,
+		"defaults": default_morphs,
+		"species": species_map,
+	}
 
 
 func _post_import(scene: Node) -> Object:
 	var src_file := get_source_file()
 	var lower_src := src_file.to_lower()
-	var is_enemy := ("_enemy_anim.glb" in lower_src) or ("enemy" in lower_src and not ("tato" in lower_src))
-	var target_skel := ENEMY_SKEL if is_enemy else TATO_SKEL
-	var morph_cfg := _load_morph_targets(is_enemy)
-	var default_morph_targets: Array = morph_cfg["defaults"]
-	var species_morphs: Dictionary = morph_cfg["species"]
+	var cfg := _resolve_rig_import_config(lower_src)
+	var target_skel := str(cfg["target_skel"])
+	var is_enemy := bool(cfg["is_enemy"])
+	var default_morph_targets: Array = cfg["defaults"]
+	var species_morphs: Dictionary = cfg["species"]
 
 	var ap := scene.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if ap == null:

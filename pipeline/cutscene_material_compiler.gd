@@ -4,11 +4,6 @@ const CutsceneShadingScript = preload("res://Cutscenes/Runtime/CutsceneShading.g
 const PipelinePaths = preload("res://Tools/CutscenePipeline/pipeline_paths.gd")
 
 const MATERIAL_RULES_PATH := "res://Tools/CutscenePipeline/material_rules.json"
-const NOISE_PERLIN_PATH := "res://Assets/Effects/Textures/perlin 10 - 128x128.png"
-const NOISE_VORONOI_PATH := "res://Assets/Effects/Textures/Cell_Noise.tres"
-const WATER_TEX_PATH := "res://Assets/Images/ShaderTextures/greyscale_water_tile.png"
-const WATER_DEEP_TEX_PATH := "res://Assets/Effects/Textures/perlin 10 - 128x128.png"
-const WATER_WAVE_TEX_PATH := "res://Assets/Images/ShaderTextures/wavy.png"
 
 var rules: Dictionary = {}
 var manifests: Dictionary = {}
@@ -23,6 +18,12 @@ var impostor_quad: Mesh
 
 static func load_rules(path: String = MATERIAL_RULES_PATH) -> Dictionary:
 	return PipelinePaths.load_json_dict(path)
+
+
+static func _load_optional_tex(tex_path: String) -> Texture2D:
+	if tex_path.is_empty() or not ResourceLoader.exists(tex_path):
+		return null
+	return load(tex_path) as Texture2D
 
 
 func init_from_dicts(p_rules: Dictionary, p_manifests: Dictionary = {}, load_gpu_resources: bool = true) -> bool:
@@ -42,16 +43,32 @@ func init_from_dicts(p_rules: Dictionary, p_manifests: Dictionary = {}, load_gpu
 			return false
 		shaders[str(skey)] = sh
 
-	noise_perlin = load(NOISE_PERLIN_PATH) as Texture2D
-	noise_voronoi = load(NOISE_VORONOI_PATH) as Texture2D
-	water_tex = load(WATER_TEX_PATH) as Texture2D
-	water_deep_tex = load(WATER_DEEP_TEX_PATH) as Texture2D
-	water_wave_tex = load(WATER_WAVE_TEX_PATH) as Texture2D
-	impostor_quad = load(CutsceneShadingScript.IMPOSTOR_QUAD_PATH) as Mesh
+	var shared_tex: Dictionary = rules.get("shared_textures", {})
+	var p_perlin := str(shared_tex.get("noise_perlin", ""))
+	var p_voronoi := str(shared_tex.get("noise_voronoi", ""))
+	var p_water := str(shared_tex.get("water_tile", ""))
+	var p_water_deep := str(shared_tex.get("water_deep", ""))
+	var p_water_wave := str(shared_tex.get("water_wave", ""))
 
-	if water_tex == null or water_deep_tex == null or water_wave_tex == null:
-		printerr("ERROR: Failed to load repo ToonWater textures")
-		return false
+	noise_perlin = _load_optional_tex(p_perlin)
+	noise_voronoi = _load_optional_tex(p_voronoi)
+	water_tex = _load_optional_tex(p_water)
+	water_deep_tex = _load_optional_tex(p_water_deep)
+	water_wave_tex = _load_optional_tex(p_water_wave)
+	if ResourceLoader.exists(CutsceneShadingScript.IMPOSTOR_QUAD_PATH):
+		impostor_quad = load(CutsceneShadingScript.IMPOSTOR_QUAD_PATH) as Mesh
+
+	for pair in [
+		["noise_perlin", p_perlin, noise_perlin],
+		["noise_voronoi", p_voronoi, noise_voronoi],
+		["water_tile", p_water, water_tex],
+		["water_deep", p_water_deep, water_deep_tex],
+		["water_wave", p_water_wave, water_wave_tex],
+	]:
+		var cfg_p := str(pair[1])
+		if not cfg_p.is_empty() and pair[2] == null:
+			printerr("ERROR: Failed to load configured shared_textures.", pair[0], " at ", cfg_p)
+			return false
 	return true
 
 
@@ -133,6 +150,20 @@ static func detect_enemy_species_and_texture(src_name: String, mat_name: String,
 		"texture_path": chosen_tex,
 		"variant_atlas": str(spec.get("variant_atlas", "")),
 	}
+
+
+static func get_rig_catalog(p_rules: Dictionary) -> Dictionary:
+	var rc = p_rules.get("rig_catalog", {})
+	return rc if rc is Dictionary else {}
+
+
+static func get_impostor_atlas_rows(p_rules: Dictionary) -> int:
+	var cat: Dictionary = p_rules.get("enemy_catalog", {})
+	var max_row := 0
+	for k in cat.keys():
+		var spec: Dictionary = cat[k]
+		max_row = maxi(max_row, int(spec.get("atlas_row", 0)))
+	return maxi(1, max_row + 1)
 
 
 static func get_enemy_impostor_cell(kind: String, variant: String, p_rules: Dictionary) -> int:
@@ -222,13 +253,13 @@ static func match_texture_fallback(node_name: String, mat_name: String, p_rules:
 	return {}
 
 
-static func resolve_ocean_preset(cid: String, sky_tex_path: String, tl: Dictionary, p_manifests: Dictionary) -> String:
-	var preset_name := str((p_manifests.get(cid, {}) as Dictionary).get("ocean_preset", ""))
+static func resolve_ocean_preset(_cid: String, sky_tex_path: String, tl: Dictionary, p_manifests: Dictionary) -> String:
+	var preset_name := str((p_manifests.get(_cid, {}) as Dictionary).get("ocean_preset", ""))
 	if not preset_name.is_empty():
 		return preset_name
-	if "Night" in sky_tex_path or "Milestone_03" in sky_tex_path:
+	if "Night" in sky_tex_path:
 		return "night"
-	if "Evening" in sky_tex_path or "Milestone_02" in sky_tex_path:
+	if "Evening" in sky_tex_path:
 		return "evening"
 	var bg_a: Array = tl.get("world_bg_color", [0.16, 0.62, 0.98])
 	if bg_a.size() >= 3:
@@ -275,6 +306,7 @@ func get_or_create_impostor_material(cutscene_id: String, cache: Dictionary) -> 
 		sm.set_shader_parameter(&"albedo_tint", tint)
 	sm.set_shader_parameter(&"haze_color", haze["color"])
 	sm.set_shader_parameter(&"haze_mix", float(haze["mix"]))
+	sm.set_shader_parameter(&"atlas_grid", Vector2(4.0, float(get_impostor_atlas_rows(rules))))
 	sm.set_shader_parameter(&"alpha_scissor", 0.20)
 	sm.set_shader_parameter(&"bob_amplitude", bob_amp)
 	cache[cache_key] = sm
@@ -309,14 +341,15 @@ func make_toon_material(
 	return CutsceneShadingScript.make_toon_material(tex_path, profile, default_rim_col, force_unshaded, get_shader("toon"))
 
 
-func build_tato_form_swaps(
+func build_actor_form_swaps(
 	root: Node3D,
 	actor_root: Node3D,
 	from_form: String,
 	to_form: String,
 	swap_time: float,
 	cfg: CutsceneActorConfig,
-	mat_cache: Dictionary
+	mat_cache: Dictionary,
+	swap_mesh_names: Array = []
 ) -> Array[CutsceneMaterialSwap]:
 	var swaps: Array[CutsceneMaterialSwap] = []
 	if root == null or actor_root == null or cfg == null:
@@ -325,17 +358,17 @@ func build_tato_form_swaps(
 	if skel == null:
 		return swaps
 	var toon := get_shader("toon")
-	var before_body := CutsceneShadingScript._make_tato_body_mat(from_form, cfg, toon)
-	var before_face := CutsceneShadingScript._make_tato_face_mat(from_form, cfg, toon)
-	var before_bigarm := CutsceneShadingScript.make_toon_material(
-		CutsceneShadingScript.get_tato_body_texture(from_form),
+	var before_body := CutsceneShadingScript.make_actor_body_material(from_form, cfg, toon)
+	var before_face := CutsceneShadingScript.make_actor_face_material(from_form, cfg, toon)
+	var before_override := CutsceneShadingScript.make_toon_material(
+		CutsceneShadingScript.get_actor_body_texture(cfg, from_form),
 		cfg.get_shading_profile("Base"),
 		Color.BLACK,
 		true,
 		toon
-	) if cfg.unshaded_base_bigarm else before_body
-	var after_body := CutsceneShadingScript._make_tato_body_mat(to_form, cfg, toon)
-	var after_face := CutsceneShadingScript._make_tato_face_mat(to_form, cfg, toon)
+	) if not cfg.unshaded_override_mesh.is_empty() else before_body
+	var after_body := CutsceneShadingScript.make_actor_body_material(to_form, cfg, toon)
+	var after_face := CutsceneShadingScript.make_actor_face_material(to_form, cfg, toon)
 
 	mat_cache["__swap_before_body_%s" % from_form] = before_body
 	mat_cache["__swap_before_face_%s" % from_form] = before_face
@@ -343,17 +376,21 @@ func build_tato_form_swaps(
 	mat_cache["__swap_after_face_%s" % to_form] = after_face
 
 	var tag := to_form.to_lower()
+	var explicit_names: Array[String] = []
+	for sn in swap_mesh_names:
+		explicit_names.append(str(sn))
 	for ch in skel.get_children():
 		if not (ch is MeshInstance3D):
 			continue
 		var mi := ch as MeshInstance3D
-		if not (mi.name in ["Tato_Body_MESH", "Tato_Hair_MESH", "Tato_BigArm_MESH"]):
+		var matches_swap := (String(mi.name) in explicit_names) if not explicit_names.is_empty() else CutsceneShadingScript._matches_any_keyword(String(mi.name), cfg.visible_mesh_keywords)
+		if not matches_swap:
 			continue
 		var sw0 := CutsceneMaterialSwap.new()
 		sw0.node_path = root.get_path_to(mi)
 		sw0.surface = 0
 		sw0.swap_time = swap_time
-		sw0.before_material = before_bigarm if mi.name == "Tato_BigArm_MESH" else before_body
+		sw0.before_material = before_override if (not cfg.unshaded_override_mesh.is_empty() and String(mi.name) == cfg.unshaded_override_mesh) else before_body
 		sw0.after_material = after_body
 		sw0.tag = tag
 		swaps.append(sw0)
@@ -692,8 +729,12 @@ func get_or_build_prop_material(
 				tex_res = str(tf.get("path", ""))
 				if tf.has("alpha_scissor"):
 					scissor = float(tf["alpha_scissor"])
-		if "Shadow" in mat_name or "Dead_Face" in mat_name:
-			scissor = 0.5
+		var scissor_pats: Array = rules.get("alpha_scissor_material_patterns", ["Shadow"])
+		for sp_v in scissor_pats:
+			var sp_s := str(sp_v)
+			if not sp_s.is_empty() and sp_s in mat_name:
+				scissor = 0.5
+				break
 		var prop_profile := CutsceneShadingProfile.from_meta(meta, mat_name, 0.523)
 		var tm := make_toon_material(tex_res, prop_profile, Color.BLACK, false)
 		if scissor > 0.0:

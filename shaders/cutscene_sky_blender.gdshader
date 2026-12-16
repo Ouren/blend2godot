@@ -2,7 +2,7 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_opaque;
 
 uniform sampler2D sky_tex : source_color, filter_linear_mipmap, repeat_enable;
-// 0 = Day (Milestone_01 / JourneyMode), 1 = Evening (Milestone_02), 2 = Night (Milestone_03), 3 = Baked Equirectangular
+// 0 = Day, 1 = Evening, 2 = Night, 3 = Baked Equirectangular
 uniform int sky_preset = 0;
 uniform float flip_v = 0.0;
 uniform float saturation = 1.15;
@@ -52,20 +52,20 @@ void fragment() {
 	} else {
 		vec2 uv = vec2(UV.x * 2.0, flip_v > 0.5 ? (1.0 - UV.y) : UV.y);
 		vec3 tex_lin = texture(sky_tex, uv).rgb;
-		// v_bl = 0 at horizon/bottom, 1 at zenith (Eniroment_Sky.glb has UV.y=0.98 bottom, 0.12 zenith)
+		// v_bl = 0 at horizon/bottom, 1 at zenith (inverted dome UV.y=0.98 bottom, 0.12 zenith)
 		float v_bl = clamp(1.0 - UV.y, 0.0, 1.0);
 		// Convert linear luminance back to perceptual ~0..1 for Blender ColorRamp matching
 		float tex_luma = clamp(pow(max(dot(tex_lin, vec3(0.299, 0.587, 0.114)), 0.0), 1.0 / 2.2), 0.0, 1.0);
 
 		vec3 col = tex_lin;
 		if (sky_preset == 0) {
-			// Milestone_01 / JourneyMode_Start: preserve crisp Fading_Sky-Blue_04 cloud shapes + soft powder-blue sky & horizon haze
+			// Day preset: preserve crisp sky cloud shapes + soft powder-blue sky & horizon haze
 			float horizon_band = 1.0 - smoothstep(0.0, 0.28, v_bl);
 			vec3 sky_soft = adjust_saturation(tex_lin, 0.78);
 			sky_soft = mix(sky_soft, vec3(0.42, 0.72, 0.90), horizon_band * 0.25);
 			col = mix(sky_soft, vec3(0.82, 0.90, 0.95), smoothstep(0.74, 0.90, tex_luma) * 0.35);
 		} else if (sky_preset == 1) {
-			// Milestone_02: MAT_ENV_Sky_01 Evening node graph (Color Ramp.001 + .002 + wispy procedural cloud contrast)
+			// Evening preset: Color Ramp + wispy procedural cloud contrast
 			float g_mid = clamp((v_bl - 0.08) / 0.36, 0.0, 1.0);
 			float g_top = clamp((v_bl - 0.38) / 0.52, 0.0, 1.0);
 			vec3 sky_ramp = mix(vec3(0.95, 0.46, 0.46), vec3(0.32, 0.32, 0.96), smoothstep(0.0, 1.0, g_mid));
@@ -79,7 +79,7 @@ void fragment() {
 			vec3 base_eve = mix(sky_ramp, mix(tex_lin, sky_ramp, 0.45), 0.52);
 			col = mix(base_eve, cloud_col, cloud_mask * (0.45 + 0.35 * (1.0 - g_top)));
 		} else {
-			// Milestone_03: MAT_ENV_Sky_01 Night node graph + streaked Cloud_Shader-style storm clouds
+			// Night preset: dark sky gradient + streaked Cloud_Shader-style storm clouds
 			float cloud_tex = smoothstep(0.16, 0.38, tex_luma);
 			vec2 s_uv1 = uv * vec2(2.5, 11.0);
 			vec2 s_uv2 = uv * vec2(6.0, 22.0) + vec2(2.3, 4.1);

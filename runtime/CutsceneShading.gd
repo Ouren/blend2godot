@@ -11,53 +11,6 @@ const IMPOSTOR_ATLAS_PATH := "res://Cutscenes/Textures/TEX_Enemy_Impostor_Atlas.
 const IMPOSTOR_QUAD_PATH := "res://Cutscenes/Actors/Meshes/enemy_impostor_quad.res"
 
 const DEFAULT_RIM_COLOR := Color(0.275, 0.313, 0.353, 1.0)
-const SSJ_RIM_COLOR := Color(0.869, 0.636, 0.203, 1.0)
-const HYPER_RIM_COLOR := Color(0.067, 0.535, 1.0, 1.0)
-
-const _TATO_BODY_TEXTURES := {
-	"Base": "res://Assets/Models/Player/Tato/Textures/TEX_Tato_Body.png",
-	"Wounded": "res://Cutscenes/Textures/TEX_Tato_Body_Wounded.png",
-	"Hyper": "res://Cutscenes/Textures/TEX_Tato_Body_Wounded.png",
-	"SSJ1": "res://Assets/Models/Player/Tato/Textures/TEX_Tato_Body_SSJ1.png",
-	"SSJ2": "res://Assets/Models/Player/Tato/Textures/TEX_Tato_Body_SSJ2.png",
-	"SSJ3": "res://Assets/Models/Player/Tato/Textures/TEX_Tato_Body_SSJ3.png",
-}
-
-const _TATO_FACE_TEXTURES := {
-	"Base": "res://Assets/Models/Player/Tato/Textures/TEX_Tato_Face.png",
-	"Wounded": "res://Cutscenes/Textures/TEX_Tato_Face_Wounded.png",
-	"Hyper": "res://Cutscenes/Textures/TEX_Tato_Face_Hyper.png",
-}
-
-const _ENEMY_CATALOG := {
-	"grassman": {
-		"default_variant": "Green",
-		"variants": {
-			"Green": "res://Assets/Models/Enemies/Textures/TEX_GrassMan_Green.png",
-			"Orange": "res://Assets/Models/Enemies/Textures/TEX_GrassMan_Orange.png",
-			"Yellow": "res://Assets/Models/Enemies/Textures/TEX_GrassMan_Yellow.png",
-			"Dark": "res://Assets/Models/Enemies/Textures/TEX_GrassMan_Dark.png",
-		},
-	},
-	"gummie": {
-		"default_variant": "Pink",
-		"variants": {
-			"Pink": "res://Assets/Models/Enemies/Textures/TEX_Gummie_Pink.png",
-			"Red": "res://Assets/Models/Enemies/Textures/TEX_Gummie_Red.png",
-			"Purple": "res://Assets/Models/Enemies/Textures/TEX_Gummie_Purple.png",
-			"Black": "res://Assets/Models/Enemies/Textures/TEX_Gummie_Black.png",
-		},
-	},
-	"parasite": {
-		"default_variant": "Blue",
-		"variants": {
-			"Blue": "res://Assets/Models/Enemies/Textures/TEX_Parasite_Blue.png",
-			"Cyan": "res://Assets/Models/Enemies/Textures/TEX_Parasite_Cyan.png",
-			"Grey": "res://Assets/Models/Enemies/Textures/TEX_Parasite_Grey.png",
-			"Purple": "res://Assets/Models/Enemies/Textures/TEX_Parasite_Purple.png",
-		},
-	},
-}
 
 
 static func resolve_rim_curve(rim_strength: float, rim_ior: float) -> Dictionary:
@@ -71,22 +24,40 @@ static func resolve_rim_curve(rim_strength: float, rim_ior: float) -> Dictionary
 	}
 
 
-static func get_tato_body_texture(form: String) -> String:
-	return str(_TATO_BODY_TEXTURES.get(form, _TATO_BODY_TEXTURES["Base"]))
+static func get_actor_body_texture(cfg: CutsceneActorConfig, form: String) -> String:
+	if cfg == null:
+		return ""
+	if cfg.body_textures.has(form):
+		return str(cfg.body_textures[form])
+	if cfg.body_textures.has("Base"):
+		return str(cfg.body_textures["Base"])
+	return cfg.texture_path
 
 
-static func get_tato_face_texture(form: String) -> String:
-	return str(_TATO_FACE_TEXTURES.get(form, _TATO_FACE_TEXTURES["Base"]))
+static func get_actor_face_texture(cfg: CutsceneActorConfig, form: String) -> String:
+	if cfg == null:
+		return ""
+	if cfg.face_textures.has(form):
+		return str(cfg.face_textures[form])
+	return str(cfg.face_textures.get("Base", ""))
 
 
-static func get_enemy_texture_path(kind: String, variant: String) -> String:
-	var k := kind.to_lower()
-	if not _ENEMY_CATALOG.has(k):
-		return str(_ENEMY_CATALOG["grassman"]["variants"]["Green"])
-	var entry: Dictionary = _ENEMY_CATALOG[k]
-	var vars: Dictionary = entry["variants"]
-	var def_var := str(entry["default_variant"])
-	return str(vars.get(variant, vars[def_var]))
+static func resolve_form_for_mesh(mesh_name: String, cfg: CutsceneActorConfig) -> String:
+	if cfg == null:
+		return "Base"
+	for suffix in cfg.form_mesh_suffixes.keys():
+		var s := str(suffix)
+		if not s.is_empty() and s in mesh_name:
+			return str(cfg.form_mesh_suffixes[suffix])
+	return "Base"
+
+
+static func _matches_any_keyword(text: String, keywords: PackedStringArray) -> bool:
+	for kw in keywords:
+		var k := str(kw)
+		if not k.is_empty() and k in text:
+			return true
+	return false
 
 
 static func make_toon_material(
@@ -132,28 +103,6 @@ static func make_toon_material(
 	return sm
 
 
-static func _default_hyper_body_profile() -> CutsceneShadingProfile:
-	var p := CutsceneShadingProfile.new()
-	p.slot_name = "Hyper"
-	p.shadow_mix = 0.858
-	p.shadow_color = Color(0.0, 0.001, 0.009, 1.0)
-	p.shadow_threshold = 0.523
-	p.rim_color = HYPER_RIM_COLOR
-	p.rim_strength = 1.0
-	p.rim_ior = 0.94
-	return p
-
-
-static func _default_hyper_face_profile() -> CutsceneShadingProfile:
-	var p := CutsceneShadingProfile.new()
-	p.slot_name = "HyperFace"
-	p.shadow_mix = 0.717
-	p.shadow_color = Color(0.001, 0.002, 0.046, 1.0)
-	p.shadow_threshold = 0.418
-	p.rim_strength = 0.0
-	return p
-
-
 static func _default_face_profile() -> CutsceneShadingProfile:
 	var p := CutsceneShadingProfile.new()
 	p.slot_name = "Face"
@@ -162,27 +111,39 @@ static func _default_face_profile() -> CutsceneShadingProfile:
 	return p
 
 
-static func _make_tato_body_mat(form: String, cfg: CutsceneActorConfig, toon_shader: Shader) -> ShaderMaterial:
-	var slot := "Base" if form in ["Base", "Wounded"] else form
-	var profile := cfg.get_shading_profile(slot)
-	if profile == null and form == "Hyper":
-		profile = _default_hyper_body_profile()
-	var def_rim := HYPER_RIM_COLOR if form == "Hyper" else (SSJ_RIM_COLOR if slot != "Base" else DEFAULT_RIM_COLOR)
-	var mat := make_toon_material(get_tato_body_texture(form), profile, def_rim, false, toon_shader)
-	mat.set_shader_parameter(&"unshaded_iris_mode", 1.0)
-	if form == "Hyper":
+static func make_actor_body_material(form: String, cfg: CutsceneActorConfig, toon_shader: Shader) -> ShaderMaterial:
+	var slot := form
+	var profile := cfg.get_shading_profile(form)
+	if profile == null and (form in cfg.base_alias_forms):
+		slot = "Base"
+		profile = cfg.get_shading_profile("Base")
+	var def_rim := DEFAULT_RIM_COLOR
+	if cfg.form_rim_colors.has(form):
+		def_rim = cfg.form_rim_colors[form] as Color
+	elif cfg.form_rim_colors.has(slot):
+		def_rim = cfg.form_rim_colors[slot] as Color
+	var mat := make_toon_material(get_actor_body_texture(cfg, form), profile, def_rim, false, toon_shader)
+	if cfg.unshaded_iris:
+		mat.set_shader_parameter(&"unshaded_iris_mode", 1.0)
+		mat.set_shader_parameter(&"iris_uv_rect", cfg.iris_uv_rect)
+		mat.set_shader_parameter(&"sclera_uv_rect", cfg.sclera_uv_rect)
+	if form in cfg.iris_recolor_forms:
 		mat.set_shader_parameter(&"hyper_iris_mode", 1.0)
-	elif form == "SSJ3":
-		mat.set_shader_parameter(&"shadow_mix", minf(profile.shadow_mix if profile != null else 0.5, 0.34))
+		mat.set_shader_parameter(&"iris_uv_rect", cfg.iris_uv_rect)
+		mat.set_shader_parameter(&"iris_recolor_rgb", Vector3(cfg.iris_recolor_rgb.r, cfg.iris_recolor_rgb.g, cfg.iris_recolor_rgb.b))
+	if cfg.form_max_shadow_mix.has(form):
+		var cur_mix := float(mat.get_shader_parameter(&"shadow_mix"))
+		mat.set_shader_parameter(&"shadow_mix", minf(cur_mix, float(cfg.form_max_shadow_mix[form])))
 	return mat
 
 
-static func _make_tato_face_mat(form: String, cfg: CutsceneActorConfig, toon_shader: Shader) -> ShaderMaterial:
-	var slot := "HyperFace" if form == "Hyper" else "Face"
-	var profile := cfg.get_shading_profile(slot)
+static func make_actor_face_material(form: String, cfg: CutsceneActorConfig, toon_shader: Shader) -> ShaderMaterial:
+	var profile := cfg.get_shading_profile("%sFace" % form)
 	if profile == null:
-		profile = _default_hyper_face_profile() if form == "Hyper" else _default_face_profile()
-	var mat := make_toon_material(get_tato_face_texture(form), profile, DEFAULT_RIM_COLOR, false, toon_shader)
+		profile = cfg.get_shading_profile("Face")
+	if profile == null:
+		profile = _default_face_profile()
+	var mat := make_toon_material(get_actor_face_texture(cfg, form), profile, DEFAULT_RIM_COLOR, false, toon_shader)
 	mat.set_shader_parameter(&"alpha_scissor", 0.5)
 	return mat
 
@@ -202,10 +163,9 @@ static func configure_actor(
 	var toon := toon_shader if toon_shader != null else (load(TOON_SHADER_PATH) as Shader)
 	var vfx := vfx_shader if vfx_shader != null else (load(VFX_SHADER_PATH) as Shader)
 
-	if cfg.kind != "tato":
-		var tex_path := get_enemy_texture_path(cfg.kind, cfg.variant)
+	if cfg.rig_role != "hero":
 		var profile := cfg.get_shading_profile("Base")
-		var mat := make_toon_material(tex_path, profile, DEFAULT_RIM_COLOR, false, toon)
+		var mat := make_toon_material(cfg.texture_path, profile, DEFAULT_RIM_COLOR, false, toon)
 		for ch in skel.get_children():
 			if ch is MeshInstance3D:
 				var mi := ch as MeshInstance3D
@@ -214,23 +174,28 @@ static func configure_actor(
 				mi.set_surface_override_material(0, mat)
 		return
 
-	var base_form := "Wounded" if cfg.initial_form == "Wounded" else ("Hyper" if cfg.initial_form == "Hyper" else "Base")
-	var face_mat := _make_tato_face_mat(base_form, cfg, toon)
+	var base_form := cfg.initial_form if (cfg.initial_form in cfg.base_alias_forms) else "Base"
+	var face_tex := get_actor_face_texture(cfg, base_form)
+	var face_mat: ShaderMaterial = make_actor_face_material(base_form, cfg, toon) if not face_tex.is_empty() else null
 	var body_mats := {
-		"Base": _make_tato_body_mat(base_form, cfg, toon),
-		"SSJ1": _make_tato_body_mat("SSJ1", cfg, toon),
-		"SSJ2": _make_tato_body_mat("SSJ2", cfg, toon),
-		"SSJ3": _make_tato_body_mat("SSJ3", cfg, toon),
+		"Base": make_actor_body_material(base_form, cfg, toon),
 	}
-	var bigarm_unshaded := make_toon_material(
-		get_tato_body_texture(base_form),
-		cfg.get_shading_profile("Base"),
-		Color.BLACK,
-		true,
-		toon
-	)
+	for fv in cfg.form_mesh_suffixes.values():
+		var fkey := str(fv)
+		if not fkey.is_empty() and not body_mats.has(fkey):
+			body_mats[fkey] = make_actor_body_material(fkey, cfg, toon)
 
-	var active_form := "Base" if cfg.initial_form in ["Base", "Wounded", "Hyper"] else cfg.initial_form
+	var unshaded_override_mat: ShaderMaterial = null
+	if not cfg.unshaded_override_mesh.is_empty():
+		unshaded_override_mat = make_toon_material(
+			get_actor_body_texture(cfg, base_form),
+			cfg.get_shading_profile("Base"),
+			Color.BLACK,
+			true,
+			toon
+		)
+
+	var active_form := "Base" if (cfg.initial_form in cfg.base_alias_forms) else cfg.initial_form
 	var has_used_filter := not cfg.used_mesh_names.is_empty()
 	for ch in skel.get_children():
 		if not (ch is MeshInstance3D):
@@ -241,19 +206,15 @@ static func configure_actor(
 			continue
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.extra_cull_margin = 8.0
-		var form := "Base"
-		if "_SSJ1" in mi.name:
-			form = "SSJ1"
-		elif "_SSJ2" in mi.name:
-			form = "SSJ2"
-		elif "_SSJ3" in mi.name:
-			form = "SSJ3"
+		var form := resolve_form_for_mesh(String(mi.name), cfg)
 
-		if ("BackEnergy" in mi.name or "BigArm" in mi.name) and form != "Base" and vfx != null:
+		if _matches_any_keyword(String(mi.name), cfg.energy_mesh_keywords) and form != "Base" and vfx != null:
 			var aura := ShaderMaterial.new()
 			aura.shader = vfx
-			aura.set_shader_parameter(&"use_base_tex", 1.0)
-			aura.set_shader_parameter(&"base_tex", load(get_tato_body_texture(form)))
+			var aura_tex := get_actor_body_texture(cfg, form)
+			if not aura_tex.is_empty() and ResourceLoader.exists(aura_tex):
+				aura.set_shader_parameter(&"use_base_tex", 1.0)
+				aura.set_shader_parameter(&"base_tex", load(aura_tex))
 			aura.set_shader_parameter(&"color_a", Color(1.0, 0.92, 0.46, 1.0))
 			aura.set_shader_parameter(&"color_b", Color(1.0, 0.97, 0.74, 1.0))
 			aura.set_shader_parameter(&"front_only", 1.0)
@@ -262,18 +223,18 @@ static func configure_actor(
 			aura.set_shader_parameter(&"fresnel_strength", 0.25)
 			var ab_boost := maxf(cfg.energy_aura_boost, 0.1)
 			aura.set_shader_parameter(&"emission_boost", 1.08 * ab_boost)
-			var base_opac := 0.72 if ("BigArm" in mi.name) else 0.66
+			var base_opac := 0.72 if (cfg.energy_mesh_keywords.size() > 1 and str(cfg.energy_mesh_keywords[1]) in String(mi.name)) else 0.66
 			aura.set_shader_parameter(&"opacity", clampf(base_opac * clampf(ab_boost, 1.0, 1.25), 0.0, 0.95))
 			aura.set_shader_parameter(&"additive_mix", 0.0)
 			mi.set_surface_override_material(0, aura)
-		elif cfg.unshaded_base_bigarm and mi.name == "Tato_BigArm_MESH":
-			mi.set_surface_override_material(0, bigarm_unshaded)
+		elif unshaded_override_mat != null and String(mi.name) == cfg.unshaded_override_mesh:
+			mi.set_surface_override_material(0, unshaded_override_mat)
 		else:
-			mi.set_surface_override_material(0, body_mats[form])
-			if mi.mesh != null and mi.mesh.get_surface_count() > 1:
+			mi.set_surface_override_material(0, body_mats.get(form, body_mats["Base"]) as Material)
+			if face_mat != null and mi.mesh != null and mi.mesh.get_surface_count() > 1:
 				mi.set_surface_override_material(1, face_mat)
 
-		mi.visible = (form == active_form) and (("Body_MESH" in mi.name) or ("Hair_MESH" in mi.name))
+		mi.visible = (form == active_form) and (cfg.visible_mesh_keywords.is_empty() or _matches_any_keyword(String(mi.name), cfg.visible_mesh_keywords))
 
 
 static func apply_material_swaps(

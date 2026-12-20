@@ -1,11 +1,11 @@
 # Cutscene Pipeline (`blend2godot`)
 
-Offline Blender 4.3 -> Godot 4.6 (`GL Compatibility`) pipeline that converts real-time cutscene `.blend` files into sandboxed native Godot `.tscn` scenes under `res://Cutscenes/`, with zero video playback.
+Offline Blender 4.3–5.1+ -> Godot 4.6 (`GL Compatibility`) pipeline that converts real-time cutscene `.blend` files into sandboxed native Godot `.tscn` scenes under `res://Cutscenes/`, with zero video playback.
 
 ## 1. Prerequisites & Local Configuration
 
 Required tools:
-- Blender 4.3+
+- Blender 4.3–5.1+ (tested on 4.3.2 and 5.1.0)
 - Godot 4.6.2 (console + GUI binaries)
 - Python 3.11+ with `Pillow` and `numpy`
 
@@ -29,7 +29,7 @@ Paths and tool binaries are resolved in `Tools/CutscenePipeline/pipeline_config.
    ```
 3. Automatic OS discovery (default data dir: `<project>/CutsceneData`).
 
-`blend2godot.py` isolates Godot user data under `<staging>/godot_user` via `APPDATA`/`LOCALAPPDATA`.
+`blend2godot.py` isolates Godot user data under `<staging>/godot_user` via `APPDATA`/`LOCALAPPDATA` and `XDG_DATA_HOME`/`XDG_CONFIG_HOME`/`XDG_CACHE_HOME`.
 
 ---
 
@@ -71,8 +71,8 @@ Paths and tool binaries are resolved in `Tools/CutscenePipeline/pipeline_config.
 ## 4. Fast Iteration Tips
 
 - **`build` vs `convert` vs `convert --force`**:
-  - Edited `material_rules.json` (except `fade_materials`), `build_cutscene_scenes.gd`, `CutsceneController.gd`, shaders, or non-fade `manifests.json` shader settings? Run **`build <CutsceneId> --qa`** to rebuild Godot scenes in seconds without re-running Blender.
-  - Note: `compute_export_hash` only invalidates Blender export when the `.blend`, `manifests[cid]`, `export_cutscene.py`, or `material_rules.json["fade_materials"]` changes.
+  - Edited `material_rules.json` (keys not hashed for export), `cutscene_scene_compiler.gd`, `build_cutscene_scenes.gd`, `CutsceneController.gd`, shaders, or non-fade `manifests.json` shader settings? Run **`build <CutsceneId> --qa`** to rebuild Godot scenes in seconds without re-running Blender.
+  - Note: `compute_export_hash` invalidates Blender export when the `.blend`, `manifests[cid]`, `export_cutscene.py`, `cutscene_math_contract.py`, or any export-relevant `material_rules.json` key (`fade_materials`, `fog_material_patterns`, `rig_catalog`, `enemy_catalog`, `default_material_mode`, `props_export_image_format`, `point_light_energy_scale`, `exact_or_prefix_rules`, `asset_scan_dirs`) changes.
   - Edited the `.blend` file? Run **`convert <CutsceneId> --qa`** (`convert` detects the new `.blend` SHA-256 automatically; pass `--force` to bypass the cache explicitly).
 - **`--verbose`**: Pass `--verbose` to `convert`, `build`, `qa`, or `verify-web` to see unfiltered Godot `Scale Bounds` and capture logs.
 
@@ -98,7 +98,7 @@ Open `res://Cutscenes/Debug/CutsceneDebugLauncher.tscn` (`F6` in Godot) to inter
 - **Keyboard shortcuts** (when `CutsceneOverlay` is hidden):
   - `Space`: Play / Pause / Resume / Replay
   - `R`: Restart active cutscene
-  - `Left` / `Right`: Step 1 frame (`±1/30s`; hold `Shift` for `±0.5s`)
+  - `Left` / `Right`: Step 1 frame (`±1/60s`; hold `Shift` for `±0.5s`)
   - `1`–`9`: Launch cataloged cutscenes `1`–`9`
 
 To trigger a cutscene inside gameplay without modifying cutscene scenes:

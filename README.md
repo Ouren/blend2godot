@@ -11,9 +11,9 @@ Offline **Blender 4.3+ to Godot 4.6 (`GL Compatibility` / WebGL2)** cutscene con
 ## How It Works
 
 1. **Stage 1 — Blender Export (`export_cutscene.py`)**
-   Evaluates `.blend` timelines, camera cuts/FOVs, lights, bone-parented props, material node parameters, Geometry Nodes instances, and VSE audio cues into staging JSON + `props_vfx_<CutsceneId>.glb`, plus 60 FPS anim-only `<CutsceneId>_<Rig>_Anim.glb` sidecars (reusing repository clips when matched).
-2. **Stage 2 — Godot Scene Compilation (`build_cutscene_scenes.gd`)**
-   Compiles staging artifacts into compressed `Animation` resources, typed `CutsceneConfig` `.res` configs, batched `MultiMesh` / billboard impostor crowds, and `.tscn` scenes under `res://Cutscenes/Scenes/`, gated by track, animation library, material swap, and Web size checks.
+   Evaluates `.blend` timelines across Blender 4.3–5.1+ (legacy and slotted Actions), camera cuts/FOVs, lights, bone-parented props, material node parameters, Geometry Nodes instances, and VSE audio cues into staging JSON + `props_vfx_<CutsceneId>.glb`, plus 60 FPS anim-only `<CutsceneId>_<Rig>_Anim.glb` sidecars (reusing repository clips when matched).
+2. **Stage 2 — Godot Cutscene Scene Compiler (`cutscene_scene_compiler.gd` & `build_cutscene_scenes.gd`)**
+   `CutsceneSceneCompiler` compiles a single **Cutscene Timeline** with its exported props and rules into a validated, Web-budgeted **Cutscene Scene** (compressed `Animation` resources, typed `CutsceneConfig` `.res` configs, batched `MultiMesh` / billboard impostor crowds, and `.tscn` scenes under `res://Cutscenes/Scenes/`), returning a structured `CompileResult` consumed by both the thin `build_cutscene_scenes.gd` CLI adapter and synthetic headless tests.
 3. **Stage 3 — Sandboxed Runtime (`CutsceneController` & `CutsceneOverlay`)**
    Drives deterministic 60 FPS playback, camera switching, `AnimationLibrary` clips, `CutsceneBoneRig` attachments, material swaps, shader `cutscene_time`, and audio cues without touching `res://Tools/` or reading `.json` files at runtime.
 
@@ -21,7 +21,7 @@ Offline **Blender 4.3+ to Godot 4.6 (`GL Compatibility` / WebGL2)** cutscene con
 
 ## Requirements
 
-- **Blender**: 4.3 or newer
+- **Blender**: 4.3–5.1+ (tested on Blender 4.3.2 and 5.1.0)
 - **Godot**: 4.6+ (`console` and `GUI` binaries, `GL Compatibility` renderer)
 - **Python**: 3.11+ with `numpy` and `Pillow`
 
@@ -50,7 +50,7 @@ python install.py --target C:\Path\To\YourGodotProject --upgrade
 - `runtime/` -> `Cutscenes/Runtime/`
 - `debug/` -> `Cutscenes/Debug/`
 - `shaders/` -> `Cutscenes/Shaders/`
-- Starter templates (`manifests.json`, `material_rules.json`, `CutsceneCatalog.gd`) when absent, plus `Cutscenes/{Actors,Animations,Data,Props,Scenes,Textures}`.
+- Starter templates (`manifests.json`, `material_rules.json`, `pipeline.local.example.json`, `CutsceneCatalog.gd`) when absent, plus `Cutscenes/{Actors,Animations,Data,Props,Scenes,Textures}`.
 
 ### Local Paths & Web Export Exclusions
 
@@ -83,11 +83,12 @@ blender --background --factory-startup --python examples/generate_sample_blend.p
 All project-specific conventions live in three files inside your Godot project (never overwritten on `--upgrade`):
 
 - **`Tools/CutscenePipeline/manifests.json`** ([template](templates/manifests.example.json)):
-  Per-cutscene `blend`, optional `mp4` (only required for `extract-refs`, `qa`, and `bake-skies`), `fps`, `frame_start`, `frame_end`, `unhide_collections`, `exclude_collections`, `sky_texture`, optional `sky_bake` (`enabled`, `preset`, `dense_intro_frames`, `speedline_mask_until`, `percentile`), `world_bg_color`, `ambient_energy`, `actors`, `form_swaps`, `fade_objects`, and `crowd_prefix`.
+  Per-cutscene `blend`, optional `mp4` (only required for `extract-refs`, `qa`, and `bake-skies`), `fps`, `frame_start`, `frame_end`, `unhide_collections`, `exclude_collections`, `sky_texture`, optional `sky_bake` (`enabled`, `preset`, `dense_intro_frames`, `speedline_mask_until`, `percentile`), `world_bg_color`, `ambient_energy`, `actors` (with optional per-actor `shading_mode`: `"pbr"` or `"toon"`), `form_swaps`, `fade_objects`, and `crowd_prefix`.
 - **`Tools/CutscenePipeline/material_rules.json`** ([template](templates/material_rules.example.json)):
   - `default_material_mode`: `"pbr"` (default — preserves standard glTF `StandardMaterial3D` and packed textures) or `"toon"` (opt-in cel-shaded conversion).
   - `audio_bus`: target Godot audio bus for VSE cues (defaults to `"Master"`).
   - `point_light_energy_scale`: scale factor for non-SUN Blender lights (defaults to `0.001`).
+  - `asset_scan_dirs`: optional extra repository directories scanned alongside `Assets/` and `Art/` (preserving on-disk casing).
   - `rig_catalog`: hero/enemy rig GLB paths (`model_glb`, `anim_glb`), `skeleton_path`, `mesh_prefixes`, `morph_targets`, `form_detection_rules`, `form_mesh_suffixes`, `material_candidates`, `body_textures`, `face_textures`, `form_rim_colors`, `form_swap_triggers`, and `strip_end_bones`.
   - `enemy_catalog`: species keywords, `actor_scene`, `morph_mesh`, `proxy_prefix`, `variant_atlas`, `atlas_row`, `material_candidates`, and color `variants`.
   - `shared_textures`: optional `res://` paths for `noise_perlin`, `noise_voronoi`, `water_tile`, `water_deep`, and `water_wave`.
@@ -113,7 +114,7 @@ Run commands from your Godot project root via `Tools/CutscenePipeline/blend2godo
 | `python Tools/CutscenePipeline/blend2godot.py qa <CutsceneId\|--all> [--verbose]` | Capture Godot OpenGL3 Compatibility frames and generate `MP4 \| Godot \| 1.5x Abs Diff` contact sheets with `EdgeIoU` and `MAE` |
 | `python Tools/CutscenePipeline/blend2godot.py bake-skies <CutsceneId\|--all> [--force]` | Bake 2048x1024 equirectangular sky textures from `.mp4` frames using Godot sky-visibility masks |
 | `python Tools/CutscenePipeline/blend2godot.py profile <CutsceneId\|--all> [--check]` | Profile uncapped OpenGL3 (1280x720) and headless CPU frame times, draw calls, and triangle counts |
-| `python Tools/CutscenePipeline/blend2godot.py test` | Run Python unit tests and the Godot runtime contract suite (`test_cutscene_runtime.gd`) |
+| `python Tools/CutscenePipeline/blend2godot.py test` | Run Python unit tests plus Godot runtime and synthetic `CutsceneSceneCompiler` seam tests (`test_cutscene_runtime.gd`) |
 | `python Tools/CutscenePipeline/blend2godot.py audit [--verbose] [--strict-sandbox]` | Verify zero orphans under `Cutscenes/`, `.tscn` budgets, `0` inline `ArrayMesh` blocks, `0` video refs, launcher smoke boot (and fail on unrelated git edits with `--strict-sandbox`) |
 | `python Tools/CutscenePipeline/blend2godot.py verify-web [--verbose]` | Compile shaders, verify `0` video refs, export a temporary Web `.pck`, check leaks/footprint, and smoke-boot with `--main-pack` |
 
@@ -172,7 +173,7 @@ All 10 shaders in `shaders/` target Godot 4.6 `GL Compatibility` (WebGL2-safe, n
 
 ## Enforced Budgets & Release Gates
 
-`build_cutscene_scenes.gd`, `blend2godot.py audit`, `blend2godot.py profile --check`, and `blend2godot.py verify-web` enforce:
+`CutsceneSceneCompiler` (`build_cutscene_scenes.gd`), `blend2godot.py audit`, `blend2godot.py profile --check`, and `blend2godot.py verify-web` enforce:
 
 - `.tscn` scene size: `<= 100 KB` with `0` inline `ArrayMesh` sub-resources
 - Combined animations (`director_anim + cam_anim + imported_libs`): `<= 1.2 MB` (`1228 KB`) per cutscene
@@ -188,7 +189,9 @@ All 10 shaders in `shaders/` target Godot 4.6 `GL Compatibility` (WebGL2-safe, n
 | Path | Contents |
 | :--- | :--- |
 | [install.py](install.py) | Installs or upgrades the toolkit inside a target Godot 4 project |
-| [pipeline/](pipeline/) | Python CLI, Blender exporter, Godot scene/track/material compilers, QA diff/capture, profiler, and test suites |
+| [GLOSSARY.md](GLOSSARY.md) | Canonical domain terminology (`Cutscene Scene Compiler`, `Cutscene Timeline`, `Cutscene Scene`) |
+| [examples/](examples/) | Day-0 sample generator (`generate_sample_blend.py`) |
+| [pipeline/](pipeline/) | Python CLI, Blender exporter, `CutsceneSceneCompiler` + thin CLI adapter, stage modules, QA diff/capture, profiler, and test suites |
 | [runtime/](runtime/) | `CutsceneController`, `CutsceneOverlay`, `CutsceneCatalog`, `CutsceneShading`, `CutsceneBoneRig`, and typed `Config/` resources |
 | [debug/](debug/) | `CutsceneDebugLauncher.tscn` and `CutsceneDebugLauncher.gd` |
 | [shaders/](shaders/) | 10 `GL Compatibility` / WebGL2 `.gdshader` files |

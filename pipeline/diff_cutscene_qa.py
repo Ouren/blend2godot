@@ -19,10 +19,20 @@ from pipeline_config import godot_frames_dir, qa_sheet_path, ref_frames_dir  # n
 
 
 def sobel_edges(gray: np.ndarray, thresh: float = 28.0) -> np.ndarray:
+    """Aligned 3x3 Sobel gradient edge detector."""
     g = gray.astype(np.float32)
-    gx = np.abs(g[:, 2:] - g[:, :-2])[:-2, :]
-    gy = np.abs(g[2:, :] - g[:-2, :])[:, :-2]
-    mag = np.sqrt(gx * gx + gy * gy)
+    if g.shape[0] < 3 or g.shape[1] < 3:
+        return np.zeros_like(g, dtype=bool)
+    gx = (
+        -g[:-2, :-2] + g[:-2, 2:]
+        - 2.0 * g[1:-1, :-2] + 2.0 * g[1:-1, 2:]
+        - g[2:, :-2] + g[2:, 2:]
+    )
+    gy = (
+        -g[:-2, :-2] - 2.0 * g[:-2, 1:-1] - g[:-2, 2:]
+        + g[2:, :-2] + 2.0 * g[2:, 1:-1] + g[2:, 2:]
+    )
+    mag = np.sqrt(gx * gx + gy * gy) * 0.25
     return mag > thresh
 
 

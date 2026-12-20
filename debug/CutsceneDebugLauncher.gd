@@ -183,7 +183,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		KEY_RIGHT:
 			step_timeline(0.5 if kev.shift_pressed else (1.0 / 60.0))
 			get_viewport().set_input_as_handled()
-		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5:
+		KEY_1, KEY_2, KEY_3, KEY_4, KEY_5, KEY_6, KEY_7, KEY_8, KEY_9:
 			var idx := int(kev.keycode - KEY_1)
 			if idx >= 0 and idx < _entries.size():
 				var entry := _entries[idx]

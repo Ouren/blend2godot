@@ -22,16 +22,24 @@ if _REPO_ROOT not in sys.path:
     sys.path.insert(0, _REPO_ROOT)
 
 import bake_enemy_atlases as bea  # noqa: E402
+import blend2godot as b2g  # noqa: E402
 import cutscene_math_contract as cmc  # noqa: E402
-import install as kit_install  # noqa: E402
+import diff_cutscene_qa as dcq  # noqa: E402
+import pipeline_config as pcfg  # noqa: E402
 from pipeline_config import (  # noqa: E402
     MANIFEST_PATH,
     MATERIAL_RULES_PATH,
     get_rig_catalog,
     get_supported_sky_cids,
+    godot_env,
     resolve_crowd_lod_specs,
     resolve_sky_bake_config,
 )
+
+_IS_KIT_REPO = (pathlib.Path(_REPO_ROOT) / "install.py").is_file()
+kit_install = None
+if _IS_KIT_REPO:
+    import install as kit_install  # noqa: E402
 
 
 def _euler_xyz_mat4(rx: float, ry: float, rz: float, pos=(0.0, 0.0, 0.0), scale=(1.0, 1.0, 1.0)) -> np.ndarray:
@@ -205,7 +213,116 @@ class TestCutsceneMathContract(unittest.TestCase):
             rules = json.load(f)
         self.assertGreaterEqual(len(rules.get("exact_or_prefix_rules", [])), 5)
 
+    def test_sobel_edges_aligned_and_symmetric(self):
+        img_v = np.zeros((20, 20), dtype=np.float32)
+        img_v[:, 10:] = 100.0
+        ev = dcq.sobel_edges(img_v, thresh=28.0)
+        self.assertEqual(ev.shape, (18, 18))
+        self.assertTrue(np.all(ev[:, 8]))
+        self.assertTrue(np.all(ev[:, 9]))
+        self.assertFalse(np.any(ev[:, 6]))
+        self.assertFalse(np.any(ev[:, 11]))
+        eh = dcq.sobel_edges(img_v.T, thresh=28.0)
+        self.assertTrue(np.array_equal(eh, ev.T))
 
+    def test_cross_platform_env_and_export_hash(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            orig_user_dir = pcfg.GODOT_USER_DIR
+            orig_rules_path = b2g.MATERIAL_RULES_PATH
+            try:
+                pcfg.GODOT_USER_DIR = os.path.join(tmp, "godot_user")
+                env = godot_env()
+                for key in ("APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"):
+                    self.assertIn(key, env)
+                    self.assertEqual(env[key], pcfg.GODOT_USER_DIR)
+
+                blend_f = os.path.join(tmp, "scene.blend")
+                rules_f = os.path.join(tmp, "material_rules.json")
+                with open(blend_f, "wb") as f:
+                    f.write(b"fake-blend-data")
+                b2g.MATERIAL_RULES_PATH = rules_f
+                mf = {"Intro": {"blend": "scene.blend", "fps": 30}}
+                with open(rules_f, "w", encoding="utf-8") as rf:
+                    json.dump({"default_material_mode": "pbr", "rig_catalog": {}}, rf)
+                h1 = b2g.compute_export_hash("Intro", blend_f, mf)
+
+                with open(rules_f, "w", encoding="utf-8") as rf:
+                    json.dump({"default_material_mode": "toon", "rig_catalog": {}}, rf)
+                h2 = b2g.compute_export_hash("Intro", blend_f, mf)
+                self.assertNotEqual(h1, h2)
+
+                with open(rules_f, "w", encoding="utf-8") as rf:
+                    json.dump({"default_material_mode": "toon", "rig_catalog": {"hero": {"role": "hero"}}}, rf)
+                h3 = b2g.compute_export_hash("Intro", blend_f, mf)
+                self.assertNotEqual(h2, h3)
+
+                with open(rules_f, "w", encoding="utf-8") as rf:
+                    json.dump({"default_material_mode": "toon", "rig_catalog": {"hero": {"role": "hero"}}, "asset_scan_dirs": ["CustomArt"]}, rf)
+                h4 = b2g.compute_export_hash("Intro", blend_f, mf)
+                self.assertNotEqual(h3, h4)
+            finally:
+                pcfg.GODOT_USER_DIR = orig_user_dir
+                b2g.MATERIAL_RULES_PATH = orig_rules_path
+
+    def test_dedup_scalar_track_global_error_bound(self):
+        def _interp(pts, t):
+            for i in range(len(pts) - 1):
+                t0, v0 = pts[i]
+                t1, v1 = pts[i + 1]
+                if t0 <= t <= t1:
+                    return v0 + (v1 - v0) * ((t - t0) / (t1 - t0)) if t1 > t0 else v0
+            return pts[-1][1]
+
+        eps = 1e-4
+        hold_ramp = [[float(t), 0.0] for t in range(100)] + [[float(100 + k), k * 1e-4] for k in range(1, 501)]
+        smooth = [[float(f) / 30.0, (f / 600.0) ** 2 * (3.0 - 2.0 * (f / 600.0))] for f in range(601)]
+        for name, samples in (("hold_ramp", hold_ramp), ("smoothstep", smooth)):
+            out = cmc.dedup_scalar_track(samples, eps=eps)
+            self.assertEqual(out[0], samples[0])
+            self.assertEqual(out[-1], samples[-1])
+            max_err = max(abs(v - _interp(out, t)) for t, v in samples)
+            self.assertLessEqual(max_err, eps + 1e-12, f"{name} exceeded eps: {max_err}")
+
+    def test_index_repo_assets_case_preserving_and_no_duplicates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            orig_root = pcfg.REPO_ROOT
+            try:
+                pcfg.REPO_ROOT = tmp
+                os.makedirs(os.path.join(tmp, "assets"), exist_ok=True)
+                with open(os.path.join(tmp, "assets", "tex.png"), "wb") as f:
+                    f.write(b"png")
+                imgs, _ = pcfg.index_repo_assets(include_cutscene_textures=False, multi=False)
+                self.assertEqual(imgs.get("tex.png"), "res://assets/tex.png")
+                imgs_m, _ = pcfg.index_repo_assets(include_cutscene_textures=False, multi=True)
+                self.assertEqual(imgs_m.get("tex.png"), ["res://assets/tex.png"])
+            finally:
+                pcfg.REPO_ROOT = orig_root
+
+    def test_rig_catalog_empty_keywords_and_extract_refs_optional_mp4(self):
+        rc = get_rig_catalog({"rig_catalog": {"hero": {}}})
+        self.assertEqual(rc["hero"]["body_mesh_keywords"], [])
+
+        orig_load = b2g.load_manifests
+        orig_staging = b2g.STAGING_ROOT
+        orig_user_dir = pcfg.GODOT_USER_DIR
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                b2g.STAGING_ROOT = tmp
+                pcfg.GODOT_USER_DIR = os.path.join(tmp, "godot_user")
+                b2g.load_manifests = lambda: {"NoMp4": {"blend": "NoMp4.blend"}, "EmptyMp4": {"blend": "EmptyMp4.blend", "mp4": ""}}
+                with self.assertRaises(SystemExit) as cm1:
+                    b2g.cmd_extract_refs(["NoMp4"])
+                self.assertIn("mp4", str(cm1.exception).lower())
+                with self.assertRaises(SystemExit) as cm2:
+                    b2g.cmd_extract_refs(["EmptyMp4"])
+                self.assertIn("mp4", str(cm2.exception).lower())
+        finally:
+            b2g.load_manifests = orig_load
+            b2g.STAGING_ROOT = orig_staging
+            pcfg.GODOT_USER_DIR = orig_user_dir
+
+
+@unittest.skipUnless(_IS_KIT_REPO, "Toolkit repository-only tests")
 class TestToolkitGeneralizationAndHygiene(unittest.TestCase):
     def test_rig_catalog_and_sky_bake_helpers(self):
         with open(os.path.join(_REPO_ROOT, "templates", "material_rules.example.json"), "r", encoding="utf-8") as f:
@@ -393,6 +510,38 @@ class TestToolkitGeneralizationAndHygiene(unittest.TestCase):
                 if tok in txt:
                     leaks.append(f"{f.relative_to(_REPO_ROOT)}: {tok}")
         self.assertEqual(leaks, [], "Game-specific tokens found:\n" + "\n".join(leaks))
+
+    def test_overlay_guards_inputmap_and_installer_copies_local_example(self):
+        ov_txt = (pathlib.Path(_REPO_ROOT) / "runtime" / "CutsceneOverlay.gd").read_text(encoding="utf-8")
+        self.assertIn("InputMap.has_action", ov_txt)
+        for dead_act in ("TOGGLE_DEBUG_MENU", "pan_left", "zoom_in"):
+            self.assertNotIn(dead_act, ov_txt)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            target = pathlib.Path(tmp)
+            kit_install.install_kit(target, upgrade=False, dry_run=False)
+            self.assertTrue((target / "Tools" / "CutscenePipeline" / "pipeline.local.example.json").is_file())
+            cat_p = target / "Cutscenes" / "Runtime" / "CutsceneCatalog.gd"
+            cat_p.write_text("# user catalog\n", encoding="utf-8")
+            # Even without --upgrade, existing CutsceneCatalog.gd must not be clobbered or double-counted
+            res2 = kit_install.install_kit(target, upgrade=False, dry_run=False)
+            self.assertEqual(cat_p.read_text(encoding="utf-8"), "# user catalog\n")
+            self.assertEqual(res2["skipped"], 4)
+
+    def test_no_hardcoded_bone_assert_or_plane011(self):
+        exp_txt = (pathlib.Path(_REPO_ROOT) / "pipeline" / "export_cutscene.py").read_text(encoding="utf-8")
+        self.assertNotIn("== 56", exp_txt)
+        self.assertNotIn('"Plane.011"', exp_txt)
+        self.assertNotIn('"Mix.001"', exp_txt)
+        self.assertNotIn('"Color Ramp.001"', exp_txt)
+
+    def test_blender5_action_and_vse_compat(self):
+        exp_txt = (pathlib.Path(_REPO_ROOT) / "pipeline" / "export_cutscene.py").read_text(encoding="utf-8")
+        for legacy in (".action.fcurves", "morph_action.id_root", "morph_action.fcurves", "sequence_editor.sequences_all"):
+            self.assertNotIn(legacy, exp_txt, f"Legacy Blender 4.x attribute in export_cutscene.py: {legacy}")
+        for fname in ("extract_mp4_refs.py", "bake_cutscene_skies.py"):
+            txt = (pathlib.Path(_REPO_ROOT) / "pipeline" / fname).read_text(encoding="utf-8")
+            self.assertNotIn("seq.sequences.new_movie", txt, f"Legacy VSE API in {fname}")
 
 
 if __name__ == "__main__":

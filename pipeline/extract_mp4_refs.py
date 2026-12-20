@@ -57,7 +57,10 @@ def extract_refs(cutscene_id: str):
     scene.render.image_settings.color_mode = "RGB"
     scene.sequence_editor_create()
     seq = scene.sequence_editor
-    strip = seq.sequences.new_movie(
+    vse_strips = getattr(seq, "strips", None)
+    if vse_strips is None:
+        vse_strips = seq.sequences
+    strip = vse_strips.new_movie(
         name="RefMovie",
         filepath=mp4_path,
         channel=1,

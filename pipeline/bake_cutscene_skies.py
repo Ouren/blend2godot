@@ -93,7 +93,10 @@ def _extract_mp4_vse_in_blender(cid: str) -> None:
     scene.render.image_settings.color_mode = "RGB"
     scene.sequence_editor_create()
     seq = scene.sequence_editor
-    strip = seq.sequences.new_movie(
+    vse_strips = getattr(seq, "strips", None)
+    if vse_strips is None:
+        vse_strips = seq.sequences
+    strip = vse_strips.new_movie(
         name="RefMovieSky",
         filepath=mp4_path,
         channel=1,

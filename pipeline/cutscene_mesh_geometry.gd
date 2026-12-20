@@ -14,6 +14,56 @@ static func find_first_mesh_instance(node: Node, require_mesh: bool = false) -> 
 	return null
 
 
+static func _tex_fingerprint(tex: Texture2D) -> String:
+	if tex == null:
+		return "none"
+	if not tex.resource_path.is_empty():
+		return tex.resource_path
+	return str(tex.get_instance_id())
+
+
+static func _material_fingerprint(mat: Material) -> String:
+	if mat == null:
+		return "null"
+	var parts: PackedStringArray = [mat.get_class(), mat.resource_name, mat.resource_path]
+	if mat is BaseMaterial3D:
+		var bm := mat as BaseMaterial3D
+		parts.append("c:%d,%d,%d,%d" % [
+			roundi(bm.albedo_color.r * 1000.0),
+			roundi(bm.albedo_color.g * 1000.0),
+			roundi(bm.albedo_color.b * 1000.0),
+			roundi(bm.albedo_color.a * 1000.0),
+		])
+		parts.append("m:%d:r:%d:t:%d:cu:%d:sh:%d" % [
+			roundi(bm.metallic * 1000.0),
+			roundi(bm.roughness * 1000.0),
+			bm.transparency,
+			bm.cull_mode,
+			bm.shading_mode,
+		])
+		parts.append("em:%d:%d,%d,%d:%d" % [
+			1 if bm.emission_enabled else 0,
+			roundi(bm.emission.r * 1000.0),
+			roundi(bm.emission.g * 1000.0),
+			roundi(bm.emission.b * 1000.0),
+			roundi(bm.emission_energy_multiplier * 1000.0),
+		])
+		parts.append("tx:%s|%s|%s|%s|%s|%s" % [
+			_tex_fingerprint(bm.albedo_texture),
+			_tex_fingerprint(bm.normal_texture),
+			_tex_fingerprint(bm.orm_texture),
+			_tex_fingerprint(bm.roughness_texture),
+			_tex_fingerprint(bm.metallic_texture),
+			_tex_fingerprint(bm.emission_texture),
+		])
+	elif mat is ShaderMaterial:
+		var sm := mat as ShaderMaterial
+		parts.append("sh:%s:%d" % [sm.shader.resource_path if sm.shader != null else "", sm.get_instance_id()])
+	else:
+		parts.append("id:%d" % mat.get_instance_id())
+	return ",".join(parts)
+
+
 static func mesh_fingerprint(mesh: Mesh) -> String:
 	var parts: PackedStringArray = [str(mesh.get_surface_count())]
 	var aabb := mesh.get_aabb()
@@ -31,7 +81,7 @@ static func mesh_fingerprint(mesh: Mesh) -> String:
 		var has_uv := arrs.size() > Mesh.ARRAY_TEX_UV and arrs[Mesh.ARRAY_TEX_UV] is PackedVector2Array
 		var uvs: PackedVector2Array = arrs[Mesh.ARRAY_TEX_UV] if has_uv else PackedVector2Array()
 		var n := verts.size()
-		parts.append("s%d:%d:%d" % [s, n, idx.size()])
+		parts.append("s%d:%d:%d:mat:%s" % [s, n, idx.size(), _material_fingerprint(mesh.surface_get_material(s))])
 		if n > 0:
 			var sample_indices := [0, n / 2, n - 1]
 			if n >= 4:
@@ -72,12 +122,11 @@ static func _flip_surface_arrays(arrs: Array, negate_verts: bool, flip_tangents:
 		return new_arrs
 
 	# Non-indexed mesh: swap vertices (tri+1, tri+2) across all per-vertex attribute arrays.
+	# Always swap ARRAY_TANGENT indices so tangent data stays paired with its vertex.
 	var vc := verts.size()
 	for ai in new_arrs.size():
 		var attr = new_arrs[ai]
 		if attr == null or ai == Mesh.ARRAY_INDEX:
-			continue
-		if ai == Mesh.ARRAY_TANGENT and not flip_tangents:
 			continue
 		if attr is PackedVector3Array and (attr as PackedVector3Array).size() == vc:
 			var pv3 := (attr as PackedVector3Array).duplicate()
@@ -119,31 +168,71 @@ static func _flip_surface_arrays(arrs: Array, negate_verts: bool, flip_tangents:
 	return new_arrs
 
 
+static func _vkey(v: Vector3) -> Vector3i:
+	return Vector3i(roundi(v.x * 10000.0), roundi(v.y * 10000.0), roundi(v.z * 10000.0))
+
+
+static func _is_closed_manifold(verts: PackedVector3Array, idx: PackedInt32Array) -> bool:
+	var tri_count := (idx.size() / 3) if not idx.is_empty() else (verts.size() / 3)
+	if tri_count < 4:
+		return false
+	var dir_edge_counts: Dictionary = {}
+	var ti := 0
+	while ti < tri_count:
+		var b := ti * 3
+		var k0 := _vkey(verts[idx[b] if not idx.is_empty() else b])
+		var k1 := _vkey(verts[idx[b + 1] if not idx.is_empty() else (b + 1)])
+		var k2 := _vkey(verts[idx[b + 2] if not idx.is_empty() else (b + 2)])
+		for pair in [[k0, k1], [k1, k2], [k2, k0]]:
+			var a: Vector3i = pair[0]
+			var c: Vector3i = pair[1]
+			if a == c:
+				continue
+			var key_s := "%d,%d,%d>%d,%d,%d" % [a.x, a.y, a.z, c.x, c.y, c.z]
+			dir_edge_counts[key_s] = int(dir_edge_counts.get(key_s, 0)) + 1
+		ti += 1
+	if dir_edge_counts.is_empty():
+		return false
+	for key_s_v in dir_edge_counts.keys():
+		var key_s := str(key_s_v)
+		var sep := key_s.find(">")
+		var opp_s := "%s>%s" % [key_s.substr(sep + 1), key_s.substr(0, sep)]
+		if int(dir_edge_counts[key_s]) != int(dir_edge_counts.get(opp_s, 0)):
+			return false
+	return true
+
+
 static func fix_negative_volume_mesh(mesh: Mesh, node_name: String) -> Mesh:
 	if mesh == null or mesh.get_surface_count() == 0:
 		return mesh
 	# Godot ArrayMesh uses CW front-face winding, so outward-facing closed meshes
 	# have negative v0.(v1 x v2)/6.0 and inside-out meshes have surf_vol > +1e-8.
+	# Never flip open shells, planes, ribbons, or single-sided VFX cards.
 	var needs_fix := false
 	var surf_vols: Array[float] = []
+	var surf_closed: Array[bool] = []
 	for s in mesh.get_surface_count():
 		var arrs := mesh.surface_get_arrays(s)
 		var sv := 0.0
+		var is_closed := false
 		if arrs.size() > Mesh.ARRAY_VERTEX and arrs[Mesh.ARRAY_VERTEX] is PackedVector3Array:
 			var verts: PackedVector3Array = arrs[Mesh.ARRAY_VERTEX]
 			var idx: PackedInt32Array = arrs[Mesh.ARRAY_INDEX] if arrs.size() > Mesh.ARRAY_INDEX and arrs[Mesh.ARRAY_INDEX] is PackedInt32Array else PackedInt32Array()
-			if not idx.is_empty():
-				var i := 0
-				while i + 2 < idx.size():
-					sv += verts[idx[i]].dot(verts[idx[i + 1]].cross(verts[idx[i + 2]])) / 6.0
-					i += 3
-			else:
-				var i := 0
-				while i + 2 < verts.size():
-					sv += verts[i].dot(verts[i + 1].cross(verts[i + 2])) / 6.0
-					i += 3
+			is_closed = _is_closed_manifold(verts, idx)
+			if is_closed:
+				if not idx.is_empty():
+					var i := 0
+					while i + 2 < idx.size():
+						sv += verts[idx[i]].dot(verts[idx[i + 1]].cross(verts[idx[i + 2]])) / 6.0
+						i += 3
+				else:
+					var i := 0
+					while i + 2 < verts.size():
+						sv += verts[i].dot(verts[i + 1].cross(verts[i + 2])) / 6.0
+						i += 3
 		surf_vols.append(sv)
-		if sv > 1e-8:
+		surf_closed.append(is_closed)
+		if is_closed and sv > 1e-8:
 			needs_fix = true
 	if not needs_fix:
 		return mesh
@@ -152,7 +241,7 @@ static func fix_negative_volume_mesh(mesh: Mesh, node_name: String) -> Mesh:
 		var arrs := mesh.surface_get_arrays(s)
 		if arrs.size() <= Mesh.ARRAY_VERTEX or not (arrs[Mesh.ARRAY_VERTEX] is PackedVector3Array):
 			continue
-		var flip_this := surf_vols[s] > 1e-8
+		var flip_this := surf_closed[s] and surf_vols[s] > 1e-8
 		var new_arrs := _flip_surface_arrays(arrs, false, false) if flip_this else arrs.duplicate()
 		if flip_this:
 			print("FIXED_INVERTED_NORMALS: %s surf=%d vol=%.8f" % [node_name, s, surf_vols[s]])
@@ -485,8 +574,10 @@ static func batch_static_identical_children(
 			var key_parts: PackedStringArray = [str(surf_cnt), "1" if mi.visible else "0"]
 			for s in surf_cnt:
 				var ov := mi.get_surface_override_material(s)
+				var emb := mi.mesh.surface_get_material(s)
+				var mat_key := ("ov:%d" % ov.get_instance_id()) if ov != null else (("emb:%s" % _material_fingerprint(emb)) if emb != null else "null")
 				var fmt_mask: int = int(mi.mesh.surface_get_format(s)) & (Mesh.ARRAY_FORMAT_NORMAL | Mesh.ARRAY_FORMAT_TEX_UV)
-				key_parts.append("%s:%d" % [str(ov.get_instance_id()) if ov != null else "null", fmt_mask])
+				key_parts.append("%s:%d" % [mat_key, fmt_mask])
 			var gkey := "|".join(key_parts)
 			if not groups.has(gkey):
 				groups[gkey] = []
@@ -519,6 +610,10 @@ static func batch_static_identical_children(
 					var m_i := item as MeshInstance3D
 					st.append_from(m_i.mesh, s, m_i.transform)
 				st.commit(merged)
+				if ref_mi.get_surface_override_material(s) == null:
+					var ref_emb := ref_mesh.surface_get_material(s)
+					if ref_emb != null:
+						merged.surface_set_material(s, ref_emb)
 			if merged.get_surface_count() != surf_cnt:
 				continue
 			var has_verts := true
@@ -534,7 +629,7 @@ static func batch_static_identical_children(
 			var bpath := "%s/%s_batch_%02d.res" % [props_out_dir, cid, batch_idx]
 			if ResourceSaver.save(merged, bpath) != OK:
 				continue
-			var saved_mesh := ResourceLoader.load(bpath, "", ResourceLoader.CACHE_MODE_IGNORE) as ArrayMesh
+			var saved_mesh := ResourceLoader.load(bpath, "", ResourceLoader.CACHE_MODE_REPLACE) as ArrayMesh
 			if saved_mesh == null:
 				continue
 

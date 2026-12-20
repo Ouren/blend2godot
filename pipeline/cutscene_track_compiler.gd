@@ -583,7 +583,17 @@ static func build_opacity_tracks(targets: Dictionary, mats_meta: Dictionary, roo
 		if mi_node == null:
 			continue
 		var scale_f := float(mats_meta[mname].get("vfx_opacity_scale", 1.0))
-		var sm := mi_node.get_surface_override_material(surf_idx) as ShaderMaterial
+		var raw_mat := mi_node.get_surface_override_material(surf_idx)
+		var sm := raw_mat as ShaderMaterial
+		if sm == null and raw_mat is BaseMaterial3D:
+			if ot.size() > 1:
+				var bm := raw_mat as BaseMaterial3D
+				var base_col := bm.albedo_color
+				var ti_bm := anim.add_track(Animation.TYPE_VALUE)
+				anim.track_set_path(ti_bm, NodePath(target_str + ":albedo_color"))
+				for kv in ot:
+					anim.track_insert_key(ti_bm, float(kv[0]), Color(base_col.r, base_col.g, base_col.b, clampf(float(kv[1]), 0.0, 1.0)))
+			continue
 		var base_opac := 1.0
 		if sm != null:
 			var add_p = sm.get_shader_parameter(&"additive_mix")

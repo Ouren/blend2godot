@@ -322,6 +322,14 @@ func _build_one(cid: String) -> bool:
 		ac.actor_name = clean
 		ac.kind = actor_kind
 		ac.rig_role = role
+		var smode := str(cfg.get("shading_mode", ""))
+		if smode.is_empty():
+			smode = str(mf_actor.get("shading_mode", ""))
+		if smode.is_empty():
+			smode = str(rspec.get("shading_mode", ""))
+		if smode.is_empty():
+			smode = str(_rules.get("default_material_mode", "pbr"))
+		ac.shading_mode = smode
 		ac.root_scale = Vector3.ONE
 		if loaded_cutscene_libs.has(rig_kind):
 			ac.cutscene_library = loaded_cutscene_libs[rig_kind] as AnimationLibrary
@@ -341,7 +349,7 @@ func _build_one(cid: String) -> bool:
 			ac.base_alias_forms = alias_arr
 
 			var vis_kws := PackedStringArray()
-			for vk in rspec.get("body_mesh_keywords", ["Body_MESH", "Hair_MESH"]):
+			for vk in rspec.get("body_mesh_keywords", []):
 				vis_kws.append(str(vk))
 			ac.visible_mesh_keywords = vis_kws
 
@@ -533,7 +541,11 @@ func _build_one(cid: String) -> bool:
 	for batt_entry in bone_att_list:
 		cfg_res.bone_attachments.append(CutsceneBoneAttachment.from_dict(batt_entry))
 
-	var form_swaps: Array = tl.get("form_swaps", _manifests.get(cid, {}).get("form_swaps", []))
+	var form_swaps: Array = tl.get("form_swaps", [])
+	if form_swaps.is_empty():
+		form_swaps = _manifests.get(cid, {}).get("form_swaps", [])
+	if form_swaps.is_empty():
+		form_swaps = tl.get("material_swaps", [])
 	var rig_cat_sw: Dictionary = CutsceneMaterialCompiler.get_rig_catalog(_rules)
 	for fs in form_swaps:
 		if not (fs is Dictionary):
@@ -547,11 +559,13 @@ func _build_one(cid: String) -> bool:
 		var ac_cfg := actor_cfgs_by_raw.get(ac_raw, actor_cfgs_by_clean.get(ac_clean)) as CutsceneActorConfig
 		if actor_inst != null and ac_cfg != null:
 			var swap_meshes: Array = (rig_cat_sw.get(ac_cfg.kind, {}) as Dictionary).get("swap_mesh_names", [])
+			if swap_meshes.is_empty() and not str(fsd.get("mesh", "")).is_empty():
+				swap_meshes = [str(fsd["mesh"])]
 			var built_swaps: Array[CutsceneMaterialSwap] = _mat_compiler.build_actor_form_swaps(
 				root,
 				actor_inst,
 				ac_cfg.initial_form,
-				str(fsd.get("to_form", "Alternate")),
+				str(fsd.get("to_form", fsd.get("form_after", "Alternate"))),
 				float(fsd.get("time", -1.0)),
 				ac_cfg,
 				mat_cache,
@@ -566,7 +580,7 @@ func _build_one(cid: String) -> bool:
 
 	var props_ap := props_scene.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if props_ap != null:
-		var prop_shift := 1.0 / maxf(float(tl.get("fps", 30.0)), 1.0)
+		var prop_shift := float(tl.get("frame_start", 1)) / maxf(float(tl.get("fps", 30.0)), 1.0)
 		for an in props_ap.get_animation_list():
 			var src_anim := props_ap.get_animation(an)
 			CutsceneTrackCompiler.copy_prop_tracks(src_anim, anim, prop_node_map, clean_to_raw, root, skip_xform_nodes, prop_shift)
@@ -760,6 +774,13 @@ func _process_prop_subtree(
 						var dt: Array = mats_meta[mname].get("dissolve_track", [])
 						if (ot.size() > 1 or dt.size() > 1) and not opacity_anim_targets.has(mname):
 							opacity_anim_targets[mname] = "%s:surface_material_override/%d" % [rel, s]
+				elif mats_meta.has(mname) and (mats_meta[mname].get("opacity_track", []) as Array).size() > 1 and not opacity_anim_targets.has(mname):
+					var emb_mat := saved_mesh.surface_get_material(s) as BaseMaterial3D
+					if emb_mat != null:
+						var pbr_mat := emb_mat.duplicate() as BaseMaterial3D
+						pbr_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+						mi.set_surface_override_material(s, pbr_mat)
+						opacity_anim_targets[mname] = "%s:surface_material_override/%d" % [rel, s]
 
 	for ch in node.get_children():
 		mesh_counter = _process_prop_subtree(
@@ -1261,7 +1282,8 @@ func _build_audio_cues(cues: Array, audio_dir: Node3D, root: Node3D) -> Array[Cu
 			var asp := AudioStreamPlayer.new()
 			asp.name = pname
 			asp.stream = load(rp) as AudioStream
-			asp.bus = &"SFX"
+			var desired_bus := str(_rules.get("audio_bus", "Master"))
+			asp.bus = StringName(desired_bus) if AudioServer.get_bus_index(StringName(desired_bus)) != -1 else &"Master"
 			audio_dir.add_child(asp)
 			asp.owner = root
 			player_map[rp] = "Audio/" + pname
@@ -1283,20 +1305,41 @@ func _build_prewarm_rig(mat_cache: Dictionary, root: Node3D) -> void:
 
 	var idx := 0
 	var used_shaders := {}
-	for mat in mat_cache.values():
-		var key := str(mat.get_class())
+	var warm_quad: QuadMesh = null
+	for mk in mat_cache.keys():
+		var mat = mat_cache[mk]
+		var mk_s := str(mk)
+		var is_mm := mk_s.begins_with("__mm__")
+		var key := ("mm_" if is_mm else "") + str(mat.get_class())
 		if mat is ShaderMaterial and mat.shader != null:
-			key = mat.shader.resource_path + "_" + str(mat.get_shader_parameter(&"additive_mix"))
+			key = ("mm_" if is_mm else "") + mat.shader.resource_path + "_" + str(mat.get_shader_parameter(&"additive_mix"))
 		if used_shaders.has(key):
 			continue
 		used_shaders[key] = true
 		idx += 1
-		var mi := MeshInstance3D.new()
-		mi.name = "Warm_%02d" % idx
-		var qm := QuadMesh.new()
-		qm.size = Vector2(0.01, 0.01)
-		mi.mesh = qm
-		mi.material_override = mat
-		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		rig.add_child(mi)
-		mi.owner = root
+		if warm_quad == null:
+			warm_quad = QuadMesh.new()
+			warm_quad.size = Vector2(0.01, 0.01)
+		if is_mm:
+			var mmi := MultiMeshInstance3D.new()
+			mmi.name = "WarmMM_%02d" % idx
+			var mm := MultiMesh.new()
+			mm.transform_format = MultiMesh.TRANSFORM_3D
+			mm.use_custom_data = true
+			mm.mesh = warm_quad
+			mm.instance_count = 1
+			mm.set_instance_transform(0, Transform3D.IDENTITY)
+			mm.set_instance_custom_data(0, Color.BLACK)
+			mmi.multimesh = mm
+			mmi.material_override = mat
+			mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			rig.add_child(mmi)
+			mmi.owner = root
+		else:
+			var mi := MeshInstance3D.new()
+			mi.name = "Warm_%02d" % idx
+			mi.mesh = warm_quad
+			mi.material_override = mat
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			rig.add_child(mi)
+			mi.owner = root

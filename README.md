@@ -54,7 +54,7 @@ python install.py --target C:\Path\To\YourGodotProject --upgrade
 
 ### Local Paths & Web Export Exclusions
 
-1. Configure source `.blend`/`.mp4` and tool paths via environment variables (`CUTSCENE_DATA_DIR`, `CUTSCENE_STAGING_DIR`, `BLENDER_EXE`, `GODOT_CONSOLE_EXE`, `GODOT_GUI_EXE`) or copy [pipeline.local.example.json](templates/pipeline.local.example.json) to `Tools/CutscenePipeline/pipeline.local.json`:
+1. Configure source `.blend` (and optional `.mp4`) and tool paths via environment variables (`CUTSCENE_DATA_DIR`, `CUTSCENE_STAGING_DIR`, `BLENDER_EXE`, `GODOT_CONSOLE_EXE`, `GODOT_GUI_EXE`) or copy `Tools/CutscenePipeline/pipeline.local.example.json` to `Tools/CutscenePipeline/pipeline.local.json`:
    ```json
    {
      "data_dir": "C:/Path/To/CutsceneData",
@@ -67,8 +67,14 @@ python install.py --target C:\Path\To\YourGodotProject --upgrade
    Defaults if unset: `<ProjectRoot>/CutsceneData` (`_staging` inside it) and automatic OS binary discovery.
 2. Exclude pipeline-only files from your Web preset in `export_presets.cfg`:
    ```text
-   exclude_filter="Tools/*,*.mp4,*.blend,*.json"
+   exclude_filter="Tools/*,*.mp4,*.blend,*.json,Cutscenes/Animations/*.glb"
    ```
+
+To generate a self-contained 1-second PBR sample `.blend` for Day-0 smoke testing:
+
+```powershell
+blender --background --factory-startup --python examples/generate_sample_blend.py -- C:\Path\To\YourGodotProject\CutsceneData\Intro_01.blend
+```
 
 ---
 
@@ -77,8 +83,11 @@ python install.py --target C:\Path\To\YourGodotProject --upgrade
 All project-specific conventions live in three files inside your Godot project (never overwritten on `--upgrade`):
 
 - **`Tools/CutscenePipeline/manifests.json`** ([template](templates/manifests.example.json)):
-  Per-cutscene `blend`, `mp4`, `fps`, `frame_start`, `frame_end`, `unhide_collections`, `exclude_collections`, `sky_texture`, optional `sky_bake` (`enabled`, `preset`, `dense_intro_frames`, `speedline_mask_until`, `percentile`), `world_bg_color`, `ambient_energy`, `actors`, `form_swaps`, `fade_objects`, and `crowd_prefix`.
+  Per-cutscene `blend`, optional `mp4` (only required for `extract-refs`, `qa`, and `bake-skies`), `fps`, `frame_start`, `frame_end`, `unhide_collections`, `exclude_collections`, `sky_texture`, optional `sky_bake` (`enabled`, `preset`, `dense_intro_frames`, `speedline_mask_until`, `percentile`), `world_bg_color`, `ambient_energy`, `actors`, `form_swaps`, `fade_objects`, and `crowd_prefix`.
 - **`Tools/CutscenePipeline/material_rules.json`** ([template](templates/material_rules.example.json)):
+  - `default_material_mode`: `"pbr"` (default — preserves standard glTF `StandardMaterial3D` and packed textures) or `"toon"` (opt-in cel-shaded conversion).
+  - `audio_bus`: target Godot audio bus for VSE cues (defaults to `"Master"`).
+  - `point_light_energy_scale`: scale factor for non-SUN Blender lights (defaults to `0.001`).
   - `rig_catalog`: hero/enemy rig GLB paths (`model_glb`, `anim_glb`), `skeleton_path`, `mesh_prefixes`, `morph_targets`, `form_detection_rules`, `form_mesh_suffixes`, `material_candidates`, `body_textures`, `face_textures`, `form_rim_colors`, `form_swap_triggers`, and `strip_end_bones`.
   - `enemy_catalog`: species keywords, `actor_scene`, `morph_mesh`, `proxy_prefix`, `variant_atlas`, `atlas_row`, `material_candidates`, and color `variants`.
   - `shared_textures`: optional `res://` paths for `noise_perlin`, `noise_voronoi`, `water_tile`, `water_deep`, and `water_wave`.
@@ -105,7 +114,7 @@ Run commands from your Godot project root via `Tools/CutscenePipeline/blend2godo
 | `python Tools/CutscenePipeline/blend2godot.py bake-skies <CutsceneId\|--all> [--force]` | Bake 2048x1024 equirectangular sky textures from `.mp4` frames using Godot sky-visibility masks |
 | `python Tools/CutscenePipeline/blend2godot.py profile <CutsceneId\|--all> [--check]` | Profile uncapped OpenGL3 (1280x720) and headless CPU frame times, draw calls, and triangle counts |
 | `python Tools/CutscenePipeline/blend2godot.py test` | Run Python unit tests and the Godot runtime contract suite (`test_cutscene_runtime.gd`) |
-| `python Tools/CutscenePipeline/blend2godot.py audit [--verbose]` | Verify zero orphans under `Cutscenes/`, `.tscn` budgets, `0` inline `ArrayMesh` blocks, `0` video refs, launcher smoke boot, and git isolation |
+| `python Tools/CutscenePipeline/blend2godot.py audit [--verbose] [--strict-sandbox]` | Verify zero orphans under `Cutscenes/`, `.tscn` budgets, `0` inline `ArrayMesh` blocks, `0` video refs, launcher smoke boot (and fail on unrelated git edits with `--strict-sandbox`) |
 | `python Tools/CutscenePipeline/blend2godot.py verify-web [--verbose]` | Compile shaders, verify `0` video refs, export a temporary Web `.pck`, check leaks/footprint, and smoke-boot with `--main-pack` |
 
 Additional helper scripts in `Tools/CutscenePipeline/`:

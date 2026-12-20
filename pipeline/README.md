@@ -45,14 +45,14 @@ Paths and tool binaries are resolved in `Tools/CutscenePipeline/pipeline_config.
 | `python Tools/CutscenePipeline/blend2godot.py extract-refs <CutsceneId\|--all> [--force]` | Extract 1280x720 MP4 reference PNG frames via Blender VSE |
 | `python Tools/CutscenePipeline/blend2godot.py qa <CutsceneId\|--all> [--verbose]` | Capture Godot GL Compatibility frames and generate side-by-side contact sheets with Edge IoU & MAE metrics |
 | `python Tools/CutscenePipeline/blend2godot.py test` | Run automated Godot runtime contract tests across all cataloged cutscenes, `CutsceneOverlay`, and `CutsceneDebugLauncher` |
-| `python Tools/CutscenePipeline/blend2godot.py audit [--verbose]` | Run orphan scan, scene budget / inline-mesh / stale-texture checks, video-ref scan, launcher smoke boot, and git sandbox isolation check |
+| `python Tools/CutscenePipeline/blend2godot.py audit [--verbose] [--strict-sandbox]` | Run orphan scan, scene budget / inline-mesh / stale-texture checks, video-ref scan, launcher smoke boot, and optional git sandbox isolation check |
 | `python Tools/CutscenePipeline/blend2godot.py verify-web [--verbose]` | Full release gate: compile cutscene shaders, check 0 video refs, export Web `.pck` and check footprint/leaks, run `--main-pack` smoke boot, orphan scan, and launcher check |
 
 ---
 
 ## 3. Artist Workflow: Adding or Updating a Cutscene
 
-1. Place the `.blend` and ground-truth `.mp4` render in `CUTSCENE_DATA_DIR`.
+1. Place the `.blend` (and optional ground-truth `.mp4` render) in `CUTSCENE_DATA_DIR`.
 2. Add or update the cutscene entry in `Tools/CutscenePipeline/manifests.json` (`blend`, `mp4`, `fps`, `frame_start`, `frame_end`, `exclude_collections`, `sky_texture`, `world_bg_color`, `ambient_energy`, `actors`, `fade_objects`).
 3. Run inspection and full conversion with QA:
    ```powershell

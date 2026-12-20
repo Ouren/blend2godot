@@ -1,12 +1,12 @@
 {
   "Intro_01": {
     "blend": "Intro_01.blend",
-    "mp4": "Intro_01.mp4",
+    "mp4": "",
     "fps": 30,
     "frame_start": 1,
-    "frame_end": 300,
+    "frame_end": 30,
     "exclude_collections": [],
-    "sky_texture": "res://Cutscenes/Textures/TEX_Sky_Baked_Intro_01.png",
+    "sky_texture": "",
     "sky_bake": {
       "enabled": false,
       "preset": "day",
@@ -14,15 +14,9 @@
       "speedline_mask_until": 0.0,
       "percentile": 50.0
     },
-    "world_bg_color": [0.16, 0.62, 0.98],
-    "ambient_energy": 0.35,
-    "fade_objects": ["FadePlane"],
-    "actors": {
-      "Hero_Rig": {
-        "scene": "res://Cutscenes/Actors/cutscene_actor_hero.tscn",
-        "kind": "hero",
-        "initial_form": "Base"
-      }
-    }
+    "world_bg_color": [0.16, 0.20, 0.28],
+    "ambient_energy": 0.45,
+    "fade_objects": [],
+    "actors": {}
   }
 }

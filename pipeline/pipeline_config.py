@@ -13,6 +13,7 @@ import glob
 import json
 import os
 import shutil
+import sys
 
 PIPELINE_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.dirname(os.path.dirname(PIPELINE_DIR))
@@ -57,48 +58,73 @@ def _resolve_dir(env_key: str, cfg_key: str, default_path: str) -> str:
     return os.path.normpath(os.path.expanduser(str(val)))
 
 
+def _resolve_exe_override(raw_val: str) -> str:
+    s = str(raw_val).strip()
+    if not s:
+        return s
+    if os.sep not in s and "/" not in s:
+        found = shutil.which(s)
+        if found:
+            return found
+        return s
+    return os.path.normpath(os.path.expanduser(s))
+
+
 def _discover_blender() -> str:
     env_val = os.environ.get("BLENDER_EXE") or _LOCAL_CFG.get("blender_exe")
     if env_val:
-        return os.path.normpath(str(env_val))
+        return _resolve_exe_override(env_val)
     which_val = shutil.which("blender")
     if which_val:
         return which_val
-    candidates = sorted(glob.glob(r"C:\Program Files\Blender Foundation\Blender *\blender.exe"))
-    for pref in ("4.3", "4.4", "4.5"):
-        for c in reversed(candidates):
-            if f"Blender {pref}" in c:
-                return c
-    if candidates:
-        return candidates[-1]
-    return r"C:\Program Files\Blender Foundation\Blender 4.3\blender.exe"
+    if sys.platform == "darwin":
+        mac_app = "/Applications/Blender.app/Contents/MacOS/Blender"
+        if os.path.isfile(mac_app):
+            return mac_app
+    if os.name == "nt":
+        candidates = sorted(glob.glob(r"C:\Program Files\Blender Foundation\Blender *\blender.exe"))
+        for pref in ("4.3", "4.4", "4.5"):
+            for c in reversed(candidates):
+                if f"Blender {pref}" in c:
+                    return c
+        if candidates:
+            return candidates[-1]
+        return r"C:\Program Files\Blender Foundation\Blender 4.3\blender.exe"
+    return "blender"
 
 
 def _discover_godot_console() -> str:
     env_val = os.environ.get("GODOT_CONSOLE_EXE") or _LOCAL_CFG.get("godot_console_exe")
     if env_val:
-        return os.path.normpath(str(env_val))
-    for name in ("godot_console", "godot4_console", "godot-console"):
+        return _resolve_exe_override(env_val)
+    names = ("godot_console", "godot4_console", "godot-console")
+    if os.name != "nt":
+        names = names + ("godot", "godot4")
+    for name in names:
         w = shutil.which(name)
         if w:
             return w
-    candidates = sorted(glob.glob(r"C:\Program Files\Godot_v4.*\Godot_*_win64_console.exe"))
-    for pref in ("Godot_v4.6", "Godot_v4.7"):
-        for c in reversed(candidates):
-            if pref in c:
-                return c
-    if candidates:
-        return candidates[-1]
-    return r"C:\Program Files\Godot_v4.6.2-stable\Godot_v4.6.2-stable_win64_console.exe"
+    if os.name == "nt":
+        candidates = sorted(glob.glob(r"C:\Program Files\Godot_v4.*\Godot_*_win64_console.exe"))
+        for pref in ("Godot_v4.6", "Godot_v4.7"):
+            for c in reversed(candidates):
+                if pref in c:
+                    return c
+        if candidates:
+            return candidates[-1]
+        return r"C:\Program Files\Godot_v4.6.2-stable\Godot_v4.6.2-stable_win64_console.exe"
+    return "godot"
 
 
 def _discover_godot_gui(console_exe: str) -> str:
     env_val = os.environ.get("GODOT_GUI_EXE") or _LOCAL_CFG.get("godot_gui_exe")
     if env_val:
-        return os.path.normpath(str(env_val))
+        return _resolve_exe_override(env_val)
     w = shutil.which("godot") or shutil.which("godot4")
     if w and "_console" not in os.path.basename(w).lower():
         return w
+    if os.name != "nt":
+        return console_exe
     if console_exe and "_console" in console_exe:
         sibling = console_exe.replace("_win64_console.exe", "_win64.exe").replace("_console.exe", ".exe")
         if os.path.isfile(sibling):
@@ -139,6 +165,9 @@ def godot_env() -> dict:
     env = os.environ.copy()
     env["APPDATA"] = GODOT_USER_DIR
     env["LOCALAPPDATA"] = GODOT_USER_DIR
+    env["XDG_DATA_HOME"] = GODOT_USER_DIR
+    env["XDG_CONFIG_HOME"] = GODOT_USER_DIR
+    env["XDG_CACHE_HOME"] = GODOT_USER_DIR
     env["CUTSCENE_DATA_DIR"] = DATA_DIR
     env["CUTSCENE_STAGING_DIR"] = STAGING_ROOT
     return env
@@ -184,7 +213,7 @@ def get_rig_catalog(rules: dict) -> dict:
         entry.setdefault("actor_scene", "")
         entry.setdefault("skeleton_path", "Skeleton3D")
         entry.setdefault("mesh_prefixes", [])
-        entry.setdefault("body_mesh_keywords", ["Body_MESH", "Hair_MESH"])
+        entry.setdefault("body_mesh_keywords", [])
         entry.setdefault("swap_mesh_names", [])
         entry.setdefault("energy_mesh_keywords", [])
         entry.setdefault("unshaded_override_mesh", "")
@@ -297,18 +326,32 @@ def qa_sheet_path(cid: str) -> str:
     return os.path.join(STAGING_ROOT, "qa_sheets", f"{cid}_contact_sheet.png")
 
 
-def index_repo_assets(include_cutscene_textures: bool = True, multi: bool = False) -> tuple:
-    """Index image and audio assets under res://Assets (and optionally Cutscenes/Textures)."""
+def index_repo_assets(include_cutscene_textures: bool = True, multi: bool = False, extra_dirs: list | None = None) -> tuple:
+    """Index image and audio assets under common repo dirs (and optionally Cutscenes/Textures)."""
     images = {}
     audio = {}
-    roots = ["Assets"]
+    roots = []
+    if os.path.isdir(REPO_ROOT):
+        for name in sorted(os.listdir(REPO_ROOT)):
+            if name.lower() in ("assets", "art") and os.path.isdir(os.path.join(REPO_ROOT, name)):
+                roots.append(name)
+    if extra_dirs:
+        for d in extra_dirs:
+            ds = str(d).strip()
+            if ds and ds not in roots:
+                roots.append(ds)
     if include_cutscene_textures:
         roots.append(os.path.join("Cutscenes", "Textures"))
 
+    seen_realdirs = set()
     for sub in roots:
         base = os.path.join(REPO_ROOT, sub)
         if not os.path.exists(base):
             continue
+        norm_base = os.path.normcase(os.path.realpath(base))
+        if norm_base in seen_realdirs:
+            continue
+        seen_realdirs.add(norm_base)
         for root, _, files in os.walk(base):
             for fn in files:
                 if fn.endswith((".import", ".uid")):

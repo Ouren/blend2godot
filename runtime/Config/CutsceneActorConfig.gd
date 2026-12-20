@@ -4,6 +4,7 @@ extends Resource
 @export var actor_name: String = ""
 @export var kind: String = "hero"
 @export var rig_role: String = "hero"
+@export var shading_mode: String = "pbr"
 @export var initial_form: String = "Base"
 @export var variant: String = ""
 @export var texture_path: String = ""
@@ -20,7 +21,7 @@ extends Resource
 @export var form_mesh_suffixes: Dictionary = {}
 @export var form_max_shadow_mix: Dictionary = {}
 @export var base_alias_forms: PackedStringArray = PackedStringArray(["Base"])
-@export var visible_mesh_keywords: PackedStringArray = PackedStringArray(["Body_MESH", "Hair_MESH"])
+@export var visible_mesh_keywords: PackedStringArray = PackedStringArray()
 @export var energy_mesh_keywords: PackedStringArray = PackedStringArray()
 @export var unshaded_override_mesh: String = ""
 @export var unshaded_iris: bool = false

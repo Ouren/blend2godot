@@ -1,4 +1,7 @@
 {
+  "default_material_mode": "pbr",
+  "audio_bus": "Master",
+  "point_light_energy_scale": 0.001,
   "fog_material_patterns": [
     "DistanceFog"
   ],
@@ -130,30 +133,21 @@
       "title": "Hero",
       "model_glb": "",
       "anim_glb": "",
-      "actor_scene": "res://Cutscenes/Actors/cutscene_actor_hero.tscn",
+      "actor_scene": "",
       "skeleton_path": "Hero_Rig/Skeleton3D",
-      "mesh_prefixes": ["Hero_"],
-      "body_mesh_keywords": ["Body_MESH", "Hair_MESH"],
-      "swap_mesh_names": ["Hero_Body_MESH", "Hero_Hair_MESH"],
+      "mesh_prefixes": [],
+      "body_mesh_keywords": [],
+      "swap_mesh_names": [],
       "energy_mesh_keywords": [],
       "unshaded_override_mesh": "",
-      "morph_targets": ["Hero_Rig/Skeleton3D/Hero_Body_MESH"],
+      "morph_targets": [],
       "form_detection_rules": [],
       "form_mesh_suffixes": {},
       "base_alias_forms": ["Base"],
-      "material_candidates": {
-        "Base": ["Mat_Hero_Body"],
-        "Face": ["Mat_Hero_Face"]
-      },
-      "body_textures": {
-        "Base": "res://Assets/Models/Hero/Textures/TEX_Hero_Body.png"
-      },
-      "face_textures": {
-        "Base": "res://Assets/Models/Hero/Textures/TEX_Hero_Face.png"
-      },
-      "form_rim_colors": {
-        "Base": [0.275, 0.313, 0.353, 1.0]
-      },
+      "material_candidates": {},
+      "body_textures": {},
+      "face_textures": {},
+      "form_rim_colors": {},
       "form_max_shadow_mix": {},
       "unshaded_iris": false,
       "iris_recolor_forms": [],
@@ -169,24 +163,7 @@
       "strip_end_bones": true
     }
   },
-  "enemy_catalog": {
-    "goblin": {
-      "actor_scene": "res://Cutscenes/Actors/cutscene_actor_goblin.tscn",
-      "morph_mesh": "Enemy_Rig/Skeleton3D/Goblin_MESH",
-      "proxy_prefix": "Goblin",
-      "default_variant": "Green",
-      "atlas_row": 0,
-      "variant_atlas": "res://Cutscenes/Textures/TEX_Goblin_Atlas.png",
-      "match_keywords": ["goblin"],
-      "material_candidates": ["Mat_Goblin_{variant}_Body", "Mat_Goblin_{variant}"],
-      "variants": [
-        { "name": "Green", "texture": "res://Assets/Models/Enemies/Textures/TEX_Goblin_Green.png" },
-        { "name": "Orange", "texture": "res://Assets/Models/Enemies/Textures/TEX_Goblin_Orange.png" },
-        { "name": "Yellow", "texture": "res://Assets/Models/Enemies/Textures/TEX_Goblin_Yellow.png" },
-        { "name": "Dark", "texture": "res://Assets/Models/Enemies/Textures/TEX_Goblin_Dark.png" }
-      ]
-    }
-  },
+  "enemy_catalog": {},
   "crowd_lod_specs": {
     "target_height_m": 1.57,
     "decimate_ratio": 0.28,

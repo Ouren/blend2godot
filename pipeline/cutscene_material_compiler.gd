@@ -383,7 +383,7 @@ func build_actor_form_swaps(
 		if not (ch is MeshInstance3D):
 			continue
 		var mi := ch as MeshInstance3D
-		var matches_swap := (String(mi.name) in explicit_names) if not explicit_names.is_empty() else CutsceneShadingScript._matches_any_keyword(String(mi.name), cfg.visible_mesh_keywords)
+		var matches_swap := (String(mi.name) in explicit_names) if not explicit_names.is_empty() else (cfg.visible_mesh_keywords.is_empty() or CutsceneShadingScript._matches_any_keyword(String(mi.name), cfg.visible_mesh_keywords))
 		if not matches_swap:
 			continue
 		var sw0 := CutsceneMaterialSwap.new()
@@ -683,8 +683,9 @@ func get_or_build_prop_material(
 	mesh_extent: float = 0.0,
 	cid: String = ""
 ) -> Material:
+	var exact_rule := match_exact_or_prefix_rule(node_name, mat_name, rules)
 	var key := mat_name if not mat_name.is_empty() else ("__node__" + node_name)
-	if mat_name == "MAT_ENV_Ocean" or node_name == "Ocean":
+	if str(exact_rule.get("kind", "")) == "toon_ocean":
 		key = "%s|%d" % [key, roundi(mesh_extent)]
 	if cache.has(key):
 		return cache[key]
@@ -694,7 +695,6 @@ func get_or_build_prop_material(
 	var colors: Array = meta.get("colors", [])
 	var mat: Material = null
 
-	var exact_rule := match_exact_or_prefix_rule(node_name, mat_name, rules)
 	if not exact_rule.is_empty():
 		mat = _build_exact_rule_material(exact_rule, tl, meta, sky_tex_path, mesh_extent, cid)
 
@@ -719,16 +719,19 @@ func get_or_build_prop_material(
 			mat = smv
 
 	if mat == null:
+		var tf := match_texture_fallback(node_name, mat_name, rules)
+		var def_mode := str(rules.get("default_material_mode", "pbr")).to_lower()
+		var is_toon_meta := bool(meta.get("has_toon_lit", false))
+		if def_mode == "pbr" and tf.is_empty() and not is_toon_meta:
+			return null
 		var tex_res := ""
 		var scissor := 0.0
 		if textures.size() > 0:
 			tex_res = str(textures[0])
-		else:
-			var tf := match_texture_fallback(node_name, mat_name, rules)
-			if not tf.is_empty():
-				tex_res = str(tf.get("path", ""))
-				if tf.has("alpha_scissor"):
-					scissor = float(tf["alpha_scissor"])
+		elif not tf.is_empty():
+			tex_res = str(tf.get("path", ""))
+			if tf.has("alpha_scissor"):
+				scissor = float(tf["alpha_scissor"])
 		var scissor_pats: Array = rules.get("alpha_scissor_material_patterns", ["Shadow"])
 		for sp_v in scissor_pats:
 			var sp_s := str(sp_v)

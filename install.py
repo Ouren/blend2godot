@@ -21,6 +21,7 @@ COPY_DIRS = (
 STARTER_TEMPLATES = (
     (pathlib.Path("templates") / "manifests.example.json", pathlib.Path("Tools") / "CutscenePipeline" / "manifests.json"),
     (pathlib.Path("templates") / "material_rules.example.json", pathlib.Path("Tools") / "CutscenePipeline" / "material_rules.json"),
+    (pathlib.Path("templates") / "pipeline.local.example.json", pathlib.Path("Tools") / "CutscenePipeline" / "pipeline.local.example.json"),
     (pathlib.Path("templates") / "CutsceneCatalog.example.gd", pathlib.Path("Cutscenes") / "Runtime" / "CutsceneCatalog.gd"),
 )
 
@@ -38,6 +39,8 @@ def install_kit(target: pathlib.Path, upgrade: bool = False, dry_run: bool = Fal
     target = target.resolve()
     if not target.is_dir():
         raise SystemExit(f"Target directory does not exist: {target}")
+    if not (target / "project.godot").is_file():
+        print(f"WARNING: No project.godot found in {target}; installing anyway.")
 
     copied = 0
     skipped = 0
@@ -48,12 +51,9 @@ def install_kit(target: pathlib.Path, upgrade: bool = False, dry_run: bool = Fal
             if not src_file.is_file() or "__pycache__" in src_file.parts:
                 continue
             rel_inside = src_file.relative_to(src_dir)
-            # On upgrade, never overwrite CutsceneCatalog.gd from runtime/ if starter already exists
-            if upgrade and src_rel == "runtime" and rel_inside == pathlib.Path("CutsceneCatalog.gd"):
-                dst_file = target / dst_rel / rel_inside
-                if dst_file.exists():
-                    skipped += 1
-                    continue
+            # CutsceneCatalog.gd is managed solely by STARTER_TEMPLATES so it is never overwritten or double-counted
+            if src_rel == "runtime" and rel_inside == pathlib.Path("CutsceneCatalog.gd"):
+                continue
             dst_file = target / dst_rel / rel_inside
             if not dry_run:
                 dst_file.parent.mkdir(parents=True, exist_ok=True)
@@ -89,8 +89,8 @@ def main() -> None:
     mode = "DRY-RUN " if res["dry_run"] else ""
     print(f"{mode}Installed blend2godot-cutscenes -> {res['target']} (copied={res['copied']}, preserved={res['skipped']})")
     print("\nNext steps inside your Godot project:")
-    print("  1. Copy templates/pipeline.local.example.json -> Tools/CutscenePipeline/pipeline.local.json and set data_dir/binaries")
-    print("  2. Exclude 'Tools/*,*.mp4,*.blend,*.json' in export_presets.cfg (Web preset exclude_filter)")
+    print("  1. Copy Tools/CutscenePipeline/pipeline.local.example.json -> Tools/CutscenePipeline/pipeline.local.json and set data_dir/binaries")
+    print("  2. Exclude 'Tools/*,*.mp4,*.blend,*.json,Cutscenes/Animations/*.glb' in export_presets.cfg (Web preset exclude_filter)")
     print("  3. Run: python Tools/CutscenePipeline/blend2godot.py doctor")
     print("  4. Inspect .blend files: python Tools/CutscenePipeline/blend2godot.py inspect MyScene.blend")
     print("  5. Edit manifests.json, material_rules.json, CutsceneCatalog.gd, then run: python Tools/CutscenePipeline/blend2godot.py convert --all --qa")

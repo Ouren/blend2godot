@@ -383,10 +383,11 @@ func _test_launcher_contract() -> void:
 		_check(not ctrl.is_playback_paused() and dbg.get_play_pause_label() == "Pause", "Launcher/resume_state")
 
 		# Scrub -> Resume without resetting to 0
-		dbg.scrub_to(3.0)
-		_check(dbg.get_play_pause_label() == "Resume" and absf(ctrl.get_current_time() - 3.0) < 0.05, "Launcher/scrub_stop_sync")
+		var scrub_t: float = minf(3.0, ctrl.get_duration() * 0.5)
+		dbg.scrub_to(scrub_t)
+		_check(dbg.get_play_pause_label() == "Resume" and absf(ctrl.get_current_time() - scrub_t) < 0.05, "Launcher/scrub_stop_sync")
 		dbg.toggle_play_pause()
-		_check(ctrl.is_actively_playing() and absf(ctrl.get_current_time() - 3.0) < 0.25 and dbg.get_play_pause_label() == "Pause", "Launcher/resume_from_scrub", "t=%.3f" % ctrl.get_current_time())
+		_check(ctrl.is_actively_playing() and absf(ctrl.get_current_time() - scrub_t) < 0.25 and dbg.get_play_pause_label() == "Pause", "Launcher/resume_from_scrub", "t=%.3f" % ctrl.get_current_time())
 
 		# Frame step
 		var t_before_step: float = ctrl.get_current_time()
@@ -566,6 +567,142 @@ func _test_deep_module_seams() -> void:
 	}]
 	var packed_c := CutsceneMeshGeometry.pack_crowd_anim_frames(crowd_items, "pose0", Vector3.ONE, 1.0, 0.5, Vector3.ZERO)
 	_check((packed_c["kept_ts"] as PackedFloat32Array).size() == 2, "Seam/MeshGeom_pack_crowd_dedup")
+
+	# 4b. Bug regression: PBR material fingerprint + batching preserves embedded materials
+	var mat_red := StandardMaterial3D.new()
+	mat_red.albedo_color = Color(1.0, 0.0, 0.0, 1.0)
+	var mat_blue := StandardMaterial3D.new()
+	mat_blue.albedo_color = Color(0.0, 0.0, 1.0, 1.0)
+	var m_red := fixed_tet.duplicate() as ArrayMesh
+	m_red.surface_set_material(0, mat_red)
+	var m_blue := fixed_tet.duplicate() as ArrayMesh
+	m_blue.surface_set_material(0, mat_blue)
+	_check(CutsceneMeshGeometry.mesh_fingerprint(m_red) != CutsceneMeshGeometry.mesh_fingerprint(m_blue), "Seam/MeshGeom_fingerprint_pbr_differs")
+
+	var tmp_batch_dir := "user://test_pbr_batch_%d" % Time.get_ticks_usec()
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(tmp_batch_dir))
+	ResourceSaver.save(m_red, tmp_batch_dir + "/m_red.res")
+	ResourceSaver.save(m_blue, tmp_batch_dir + "/m_blue.res")
+	var m_red_ld := ResourceLoader.load(tmp_batch_dir + "/m_red.res", "", ResourceLoader.CACHE_MODE_REPLACE) as ArrayMesh
+	var m_blue_ld := ResourceLoader.load(tmp_batch_dir + "/m_blue.res", "", ResourceLoader.CACHE_MODE_REPLACE) as ArrayMesh
+	var b_root := Node3D.new()
+	var b_props := Node3D.new()
+	b_props.name = "PropsVFX"
+	var b_cams := Node3D.new()
+	b_cams.name = "Cameras"
+	b_root.add_child(b_props)
+	b_root.add_child(b_cams)
+	var b_holder := Node3D.new()
+	b_holder.name = "Holder"
+	b_props.add_child(b_holder)
+	for bi_idx in 4:
+		var bmi := MeshInstance3D.new()
+		bmi.name = "Mixed_%d" % bi_idx
+		bmi.mesh = m_red_ld if bi_idx < 2 else m_blue_ld
+		b_holder.add_child(bmi)
+	CutsceneMeshGeometry.batch_static_identical_children(b_props, b_cams, Animation.new(), CutsceneConfig.new(), b_root, "BatchTest", tmp_batch_dir)
+	_check(b_holder.get_child_count() == 4, "Seam/MeshGeom_batch_keeps_distinct_pbr_separate", "count=%d" % b_holder.get_child_count())
+	for bi_idx in 4:
+		var smi := MeshInstance3D.new()
+		smi.name = "Same_%d" % bi_idx
+		smi.mesh = m_red_ld
+		b_holder.add_child(smi)
+	CutsceneMeshGeometry.batch_static_identical_children(b_props, b_cams, Animation.new(), CutsceneConfig.new(), b_root, "BatchSame", tmp_batch_dir)
+	var batched_node := b_holder.get_node_or_null("Batched_01") as MeshInstance3D
+	var batched_mat := batched_node.mesh.surface_get_material(0) as StandardMaterial3D if (batched_node != null and batched_node.mesh != null) else null
+	_check(batched_node != null and batched_mat != null and batched_mat.albedo_color.r > 0.9, "Seam/MeshGeom_batch_preserves_embedded_pbr")
+	b_root.free()
+
+	# 4c. Bug regression: coincident open quads stay unflipped & non-indexed tangents stay aligned
+	var dup_v := PackedVector3Array([
+		Vector3(0, 1, 0), Vector3(1, 1, 0), Vector3(1, 1, 1),
+		Vector3(0, 1, 0), Vector3(1, 1, 1), Vector3(0, 1, 1),
+		Vector3(0, 1, 0), Vector3(1, 1, 0), Vector3(1, 1, 1),
+		Vector3(0, 1, 0), Vector3(1, 1, 1), Vector3(0, 1, 1),
+	])
+	var dup_n := PackedVector3Array()
+	for _dni in dup_v.size():
+		dup_n.append(Vector3.UP)
+	var dup_arrs := []
+	dup_arrs.resize(Mesh.ARRAY_MAX)
+	dup_arrs[Mesh.ARRAY_VERTEX] = dup_v
+	dup_arrs[Mesh.ARRAY_NORMAL] = dup_n
+	var dup_mesh := ArrayMesh.new()
+	dup_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, dup_arrs)
+	_check(CutsceneMeshGeometry.fix_negative_volume_mesh(dup_mesh, "DupOpenQuad") == dup_mesh, "Seam/MeshGeom_coincident_open_unflipped")
+
+	var tan_dirs: Array[Vector3] = [Vector3(1.0, 0.0, 0.0), Vector3(0.0, 0.0, 1.0), Vector3(-1.0, 0.0, 0.0)]
+	var tan_arr := PackedFloat32Array()
+	for vi_t in inv_verts.size():
+		var td: Vector3 = tan_dirs[vi_t % 3]
+		tan_arr.append_array([td.x, td.y, td.z, 1.0])
+	var inv_tan_arrs := []
+	inv_tan_arrs.resize(Mesh.ARRAY_MAX)
+	inv_tan_arrs[Mesh.ARRAY_VERTEX] = inv_verts
+	inv_tan_arrs[Mesh.ARRAY_NORMAL] = inv_norms
+	inv_tan_arrs[Mesh.ARRAY_TANGENT] = tan_arr
+	var inv_tan_mesh := ArrayMesh.new()
+	inv_tan_mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, inv_tan_arrs)
+	var fixed_tan_mesh := CutsceneMeshGeometry.fix_negative_volume_mesh(inv_tan_mesh, "InvTanTet")
+	var fixed_tans: PackedFloat32Array = fixed_tan_mesh.surface_get_arrays(0)[Mesh.ARRAY_TANGENT]
+	_check(fixed_tans[4] < -0.9 and fixed_tans[10] > 0.9, "Seam/MeshGeom_nonindexed_tangent_swap", "t4=%.3f t10=%.3f" % [fixed_tans[4], fixed_tans[10]])
+
+	# 4d. Bug regression: build_actor_form_swaps works with empty visible_mesh_keywords
+	var sw_root := Node3D.new()
+	var sw_actor := Node3D.new()
+	sw_actor.name = "Hero"
+	var sw_skel := Skeleton3D.new()
+	sw_skel.name = "Skeleton3D"
+	var sw_mi := MeshInstance3D.new()
+	sw_mi.name = "HeroMesh"
+	sw_mi.mesh = BoxMesh.new()
+	sw_skel.add_child(sw_mi)
+	sw_actor.add_child(sw_skel)
+	sw_root.add_child(sw_actor)
+	var sw_cfg := CutsceneActorConfig.new()
+	sw_cfg.visible_mesh_keywords = PackedStringArray()
+	var built_sw: Array[CutsceneMaterialSwap] = mc.build_actor_form_swaps(sw_root, sw_actor, "Base", "Hyper", 1.0, sw_cfg, {}, [])
+	_check(built_sw.size() == 1, "Seam/MaterialCompiler_swap_empty_keywords", "got=%d" % built_sw.size())
+	sw_root.free()
+
+	# 4e. Bug regression: build_opacity_tracks supports BaseMaterial3D PBR alpha animation
+	var op_root := Node3D.new()
+	var op_mi := MeshInstance3D.new()
+	op_mi.name = "FadeBox"
+	op_mi.mesh = BoxMesh.new()
+	var op_mat := StandardMaterial3D.new()
+	op_mat.albedo_color = Color(0.2, 0.6, 0.9, 1.0)
+	op_mi.set_surface_override_material(0, op_mat)
+	op_root.add_child(op_mi)
+	var op_anim := Animation.new()
+	CutsceneTrackCompiler.build_opacity_tracks(
+		{"MatPBR": "FadeBox:surface_material_override/0"},
+		{"MatPBR": {"opacity_track": [[0.0, 1.0], [1.0, 0.25]]}},
+		op_root,
+		op_anim
+	)
+	var op_ti := op_anim.find_track(NodePath("FadeBox:surface_material_override/0:albedo_color"), Animation.TYPE_VALUE)
+	var op_v1: Color = op_anim.track_get_key_value(op_ti, 1) if op_ti != -1 else Color.BLACK
+	_check(op_ti != -1 and is_equal_approx(op_v1.r, 0.2) and is_equal_approx(op_v1.a, 0.25), "Seam/TrackComp_pbr_alpha_opacity_track")
+	op_root.free()
+
+	# 4f. Bug regression: CutsceneOverlay._input consumes echo key-repeat events of skip_actions
+	var ov_ps := load("res://Cutscenes/Runtime/CutsceneOverlay.tscn") as PackedScene
+	if ov_ps != null:
+		var ov := ov_ps.instantiate() as CutsceneOverlay
+		get_root().add_child(ov)
+		ov.visible = true
+		var dummy_cs := CutsceneController.new()
+		ov.set("_active_cutscene", dummy_cs)
+		var kev_echo := InputEventKey.new()
+		kev_echo.keycode = KEY_ESCAPE
+		kev_echo.pressed = true
+		kev_echo.echo = true
+		ov._input(kev_echo)
+		_check(bool(ov.get("_is_holding_skip")), "Seam/Overlay_consumes_skip_echo")
+		ov.set("_active_cutscene", null)
+		dummy_cs.free()
+		ov.free()
 
 	# 5. CutsceneTrackCompiler unit tests
 	var ts_tc := [1.0, 3.0]

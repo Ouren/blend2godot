@@ -400,6 +400,41 @@ def dedup_transform_samples(raw_samples: list, eps: float = 1e-4) -> list:
     return dedup
 
 
+def dedup_scalar_track(samples: list, eps: float = 1e-4) -> list:
+    """Simplify [t, v] samples via iterative Ramer-Douglas-Peucker with global error <= eps."""
+    n = len(samples)
+    if n <= 2:
+        return list(samples)
+    keep = [False] * n
+    keep[0] = True
+    keep[n - 1] = True
+    stack = [(0, n - 1)]
+    while stack:
+        lo, hi = stack.pop()
+        if hi - lo <= 1:
+            continue
+        t0, v0 = float(samples[lo][0]), float(samples[lo][1])
+        t1, v1 = float(samples[hi][0]), float(samples[hi][1])
+        dt = t1 - t0
+        max_err = -1.0
+        max_idx = -1
+        for i in range(lo + 1, hi):
+            ti, vi = float(samples[i][0]), float(samples[i][1])
+            if abs(dt) > 1e-9:
+                interp = v0 + (v1 - v0) * ((ti - t0) / dt)
+            else:
+                interp = v0
+            err = abs(vi - interp)
+            if err > max_err:
+                max_err = err
+                max_idx = i
+        if max_err > eps and max_idx > lo:
+            keep[max_idx] = True
+            stack.append((lo, max_idx))
+            stack.append((max_idx, hi))
+    return [samples[i] for i in range(n) if keep[i]]
+
+
 def _check_finite_nested(val, path: str) -> None:
     if isinstance(val, bool):
         return

@@ -160,10 +160,26 @@ static func configure_actor(
 	if skel == null:
 		return
 	skel.scale = cfg.root_scale
+	if cfg.shading_mode.to_lower() == "pbr":
+		var has_used_pbr := not cfg.used_mesh_names.is_empty()
+		for ch in skel.get_children():
+			if not (ch is MeshInstance3D):
+				continue
+			var mi := ch as MeshInstance3D
+			mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			mi.extra_cull_margin = 8.0
+			if has_used_pbr and not (String(mi.name) in cfg.used_mesh_names):
+				mi.visible = false
+			elif not cfg.visible_mesh_keywords.is_empty():
+				mi.visible = _matches_any_keyword(String(mi.name), cfg.visible_mesh_keywords)
+		return
+
 	var toon := toon_shader if toon_shader != null else (load(TOON_SHADER_PATH) as Shader)
 	var vfx := vfx_shader if vfx_shader != null else (load(VFX_SHADER_PATH) as Shader)
 
 	if cfg.rig_role != "hero":
+		if cfg.texture_path.is_empty() and cfg.shading_profiles.is_empty():
+			return
 		var profile := cfg.get_shading_profile("Base")
 		var mat := make_toon_material(cfg.texture_path, profile, DEFAULT_RIM_COLOR, false, toon)
 		for ch in skel.get_children():
@@ -172,6 +188,9 @@ static func configure_actor(
 				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 				mi.extra_cull_margin = 8.0
 				mi.set_surface_override_material(0, mat)
+		return
+
+	if cfg.body_textures.is_empty() and cfg.texture_path.is_empty() and cfg.shading_profiles.is_empty():
 		return
 
 	var base_form := cfg.initial_form if (cfg.initial_form in cfg.base_alias_forms) else "Base"

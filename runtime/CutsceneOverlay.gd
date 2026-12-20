@@ -5,6 +5,9 @@ signal cutscene_completed(cutscene_id: String, was_skipped: bool)
 
 const HOLD_SKIP_DURATION := 0.4
 
+@export var skip_actions: PackedStringArray = PackedStringArray(["ui_accept", "ui_cancel"])
+@export var blocked_actions: PackedStringArray = PackedStringArray()
+
 @onready var viewport: SubViewport = $SubViewportContainer/SubViewport
 @onready var skip_button: Button = $SkipBar/SkipButton
 @onready var hold_progress: ProgressBar = $SkipBar/HoldProgress
@@ -20,10 +23,7 @@ func _ready() -> void:
 	layer = 90
 	var svc := viewport.get_parent() as SubViewportContainer
 	if svc == null or not svc.stretch:
-		if OS.has_feature("web"):
-			viewport.size = Vector2i(1280, 720)
-		else:
-			viewport.size = Vector2i(1920, 1080)
+		viewport.size = Vector2i(1280, 720) if OS.has_feature("web") else Vector2i(1920, 1080)
 	viewport.msaa_3d = Viewport.MSAA_DISABLED
 	viewport.own_world_3d = true
 	if hold_progress != null:
@@ -93,16 +93,21 @@ func _process(delta: float) -> void:
 func _input(event: InputEvent) -> void:
 	if _active_cutscene == null or not visible:
 		return
-	if event.is_action_pressed(&"ui_accept") or event.is_action_pressed(&"Back"):
-		_is_holding_skip = true
-		get_viewport().set_input_as_handled()
-		return
-	if event.is_action_released(&"ui_accept") or event.is_action_released(&"Back"):
-		_is_holding_skip = false
-		get_viewport().set_input_as_handled()
-		return
-	for blocked in [&"Pause", &"TOGGLE_DEBUG_MENU", &"attack", &"pan_left", &"pan_right", &"pan_up", &"pan_down", &"zoom_in", &"zoom_out"]:
-		if event.is_action(blocked):
+	for skip_act in skip_actions:
+		var sa := StringName(skip_act)
+		if not InputMap.has_action(sa):
+			continue
+		if event.is_action_pressed(sa, true):
+			_is_holding_skip = true
+			get_viewport().set_input_as_handled()
+			return
+		if event.is_action_released(sa):
+			_is_holding_skip = false
+			get_viewport().set_input_as_handled()
+			return
+	for blocked in blocked_actions:
+		var ba := StringName(blocked)
+		if InputMap.has_action(ba) and event.is_action(ba):
 			get_viewport().set_input_as_handled()
 			return
 

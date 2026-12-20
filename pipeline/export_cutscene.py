@@ -32,6 +32,7 @@ from cutscene_math_contract import (  # noqa: E402
     compute_crowd_world_matrix,
     compute_vfov_deg,
     decompose_trs,
+    dedup_scalar_track,
     dedup_transform_samples,
     linear_to_srgb,
     mat_to_godot_3x4,
@@ -298,7 +299,57 @@ def bake_objects(objs, frame_start: int, frame_end: int, bake_types: set, clear_
             )
 
 
-def strip_enemy_end_bones(arm_obj):
+def _iter_action_fcurve_owners(action, slot=None):
+    """Yield (fcurves_collection, fcurve) pairs for legacy 4.3 and 4.4+/5.0 slotted actions."""
+    if action is None:
+        return
+    layers = getattr(action, "layers", None)
+    if layers and len(layers) > 0:
+        slot_handle = getattr(slot, "handle", None) if slot is not None else None
+        for layer in layers:
+            for strip in getattr(layer, "strips", ()):
+                for bag in getattr(strip, "channelbags", ()):
+                    if slot_handle is not None and getattr(bag, "slot_handle", None) != slot_handle:
+                        continue
+                    bag_fcs = getattr(bag, "fcurves", ())
+                    for fc in bag_fcs:
+                        yield bag_fcs, fc
+        return
+    legacy_fcs = getattr(action, "fcurves", None)
+    if legacy_fcs is not None:
+        for fc in legacy_fcs:
+            yield legacy_fcs, fc
+
+
+def _iter_action_fcurves(action, slot=None):
+    """Yield FCurves from both legacy Blender 4.3 actions and 4.4+/5.0 slotted actions."""
+    for _owner, fc in _iter_action_fcurve_owners(action, slot):
+        yield fc
+
+
+def _new_key_action_fcurves(name: str):
+    """Create a shape-key Action and return (action, fcurves_collection) for Blender 4.3-5.x."""
+    act = bpy.data.actions.new(name=name)
+    if hasattr(act, "slots") and hasattr(act, "layers") and not hasattr(act, "fcurves"):
+        slot = act.slots.new(id_type="KEY", name="Key")
+        layer = act.layers.new("Layer")
+        strip = layer.strips.new(type="KEYFRAME")
+        bag = strip.channelbag(slot, ensure=True)
+        return act, bag.fcurves
+    if hasattr(act, "id_root"):
+        act.id_root = "KEY"
+    return act, act.fcurves
+
+
+def _bind_nla_strip_slot(strip, action) -> None:
+    """Bind the first Action slot onto an NLA strip on Blender 4.4+/5.0+ slotted actions."""
+    if hasattr(strip, "action_slot") and strip.action_slot is None:
+        slots = getattr(action, "slots", None)
+        if slots and len(slots) > 0:
+            strip.action_slot = slots[0]
+
+
+def strip_enemy_end_bones(arm_obj, expected_bones: int = 0):
     vl = bpy.context.view_layer
     bpy.ops.object.select_all(action="DESELECT")
     arm_obj.hide_select = False
@@ -310,13 +361,14 @@ def strip_enemy_end_bones(arm_obj):
     for b in to_del:
         eb.remove(b)
     bpy.ops.object.mode_set(mode="OBJECT")
-    assert len(arm_obj.data.bones) == 56, f"{arm_obj.name} expected 56 bones, got {len(arm_obj.data.bones)}"
+    if expected_bones > 0:
+        assert len(arm_obj.data.bones) == expected_bones, f"{arm_obj.name} expected {expected_bones} bones, got {len(arm_obj.data.bones)}"
 
 
 def shift_action_keyframes(action, frame_offset: int):
     if action is None:
         return
-    for fc in action.fcurves:
+    for fc in _iter_action_fcurves(action):
         for kp in fc.keyframe_points:
             kp.co[0] += frame_offset
             kp.handle_left[0] += frame_offset
@@ -372,7 +424,7 @@ def sample_evaluated_shape_keys(
         mesh_has_anim[cm.name] = animated_here
         if ad:
             if ad.action:
-                for fc in ad.action.fcurves:
+                for fc in _iter_action_fcurves(ad.action, getattr(ad, "action_slot", None)):
                     if 'key_blocks["' in fc.data_path:
                         has_anim_or_driver.add(fc.data_path.split('key_blocks["')[1].split('"]')[0])
             for drv in ad.drivers:
@@ -415,12 +467,11 @@ def sample_evaluated_shape_keys(
     if not kept_keys:
         return None, []
 
-    morph_action = bpy.data.actions.new(name=f"{clip_name}_MorphAction")
-    morph_action.id_root = "KEY"
+    morph_action, morph_fcurves = _new_key_action_fcurves(f"{clip_name}_MorphAction")
     for k in kept_keys:
         vals = key_samples[k]
         dp = f'key_blocks["{k}"].value'
-        fc = morph_action.fcurves.new(data_path=dp)
+        fc = morph_fcurves.new(data_path=dp)
         fc.keyframe_points.add(len(vals))
         for i, v in enumerate(vals):
             kp = fc.keyframe_points[i]
@@ -667,6 +718,7 @@ def sample_timeline_single_pass(
     crowd_anim_objs: list,
     actor_world_objs: list,
     pose_mesh_map: dict = None,
+    point_light_energy_scale: float = 0.001,
 ) -> dict:
     res_x = max(int(scene.render.resolution_x), 1)
     res_y = max(int(scene.render.resolution_y), 1)
@@ -785,15 +837,16 @@ def sample_timeline_single_pass(
 
         l_list = anim_lights + (static_lights if f == frame_start else [])
         for lobj, entry in l_list:
-            ld = lobj.data
-            pos, rot = mat_to_godot_cam(lobj.matrix_world)
+            l_ev = lobj.evaluated_get(depsgraph)
+            ld = l_ev.data
+            pos, rot = mat_to_godot_cam(l_ev.matrix_world)
             rot = align_quat_continuity(rot, light_prev_q.get(lobj.name))
             light_prev_q[lobj.name] = rot
             raw_e = float(ld.energy)
             if ld.type == "SUN":
                 clamped_e = round((0.8 / math.pi) * raw_e, 4)
             else:
-                clamped_e = round(min(max(raw_e / 50000.0, 0.15), 2.5), 4)
+                clamped_e = round(min(max(raw_e * point_light_energy_scale, 0.05), 8.0), 4)
             entry["times"].append(t)
             entry["pos"].append([round(v, 4) for v in pos])
             entry["rot"].append([round(v, 5) for v in rot])
@@ -849,7 +902,10 @@ def extract_vse_cues(scene, frame_start: int, fps: float, sfx_map: dict) -> list
     cues = []
     if not scene.sequence_editor:
         return cues
-    for st in sorted(scene.sequence_editor.sequences_all, key=lambda s: s.frame_final_start):
+    vse_strips = getattr(scene.sequence_editor, "strips_all", None)
+    if vse_strips is None:
+        vse_strips = getattr(scene.sequence_editor, "sequences_all", ())
+    for st in sorted(vse_strips, key=lambda s: s.frame_final_start):
         if st.type != "SOUND" or not st.sound:
             continue
         fp = st.sound.filepath or ""
@@ -896,6 +952,7 @@ def extract_materials_meta(tex_map: dict, frame_start: int, frame_end: int, fps:
             "colors": [],
             "radial_mode": False,
             "is_unshaded": False,
+            "has_toon_lit": False,
             "emission_strength": 1.0,
             "ramp_colors": [],
             "shadow_mix": 0.5,
@@ -924,6 +981,7 @@ def extract_materials_meta(tex_map: dict, frame_start: int, frame_end: int, fps:
                 nodes_to_scan = list(m.node_tree.nodes)
 
             has_toon_lit = any(nn.type in ("SHADERTORGB", "BSDF_DIFFUSE") for nn in nodes_to_scan)
+            info["has_toon_lit"] = bool(has_toon_lit)
             info["is_unshaded"] = bool(not has_toon_lit and (out_src_type == "EMISSION" or "unshaded" in m.name.lower()))
 
             for n in nodes_to_scan:
@@ -946,7 +1004,7 @@ def extract_materials_meta(tex_map: dict, frame_start: int, frame_end: int, fps:
                         for osock in n.outputs:
                             if osock.enabled:
                                 out_links.extend(osock.links)
-                        if n.name == "Mix.001" or any(l.to_node.type == "MIX" for l in out_links):
+                        if any(l.to_node.type in ("MIX", "MIX_SHADER", "OUTPUT_MATERIAL") for l in out_links):
                             info["shadow_mix"] = round(float(fac_in.default_value), 4)
                             info["shadow_color"] = [round(float(c), 4) for c in n.inputs[7].default_value[:3]]
                 elif n.type == "EMISSION":
@@ -992,15 +1050,15 @@ def extract_materials_meta(tex_map: dict, frame_start: int, frame_end: int, fps:
 
             ad = m.node_tree.animation_data
             if ad and ad.action:
+                action_fcs = list(_iter_action_fcurves(ad.action, getattr(ad, "action_slot", None)))
                 mix_fcs = [
-                    fc for fc in ad.action.fcurves
-                    if ('Mix Shader' in fc.data_path or 'Principled BSDF' in fc.data_path or 'Value' in fc.data_path)
-                    and 'default_value' in fc.data_path
+                    fc for fc in action_fcs
+                    if "default_value" in fc.data_path and 'nodes["' in fc.data_path
                 ]
                 alpha_fc = None
                 invert_fac = False
                 for fc in mix_fcs:
-                    node_name = fc.data_path.split('nodes["')[1].split('"]')[0] if 'nodes["' in fc.data_path else ""
+                    node_name = fc.data_path.split('nodes["')[1].split('"]')[0]
                     node_obj = m.node_tree.nodes.get(node_name)
                     if node_obj and node_obj.type == "MIX_SHADER" and "inputs[0]" in fc.data_path:
                         alpha_fc = fc
@@ -1008,39 +1066,45 @@ def extract_materials_meta(tex_map: dict, frame_start: int, frame_end: int, fps:
                         s2_trans = any(l.from_node.type == "BSDF_TRANSPARENT" for l in node_obj.inputs[2].links)
                         invert_fac = bool(s2_trans and not s1_trans)
                         break
-                    if node_obj and node_obj.type == "BSDF_PRINCIPLED" and ("Alpha" in fc.data_path or "inputs[4]" in fc.data_path or "inputs[21]" in fc.data_path):
-                        alpha_fc = fc
-                        invert_fac = False
-                        break
+                    if node_obj and node_obj.type == "BSDF_PRINCIPLED":
+                        alpha_idx = node_obj.inputs.find("Alpha")
+                        if "Alpha" in fc.data_path or (alpha_idx >= 0 and f"inputs[{alpha_idx}]" in fc.data_path):
+                            alpha_fc = fc
+                            invert_fac = False
+                            break
                 if alpha_fc is None and mix_fcs:
                     for fc in mix_fcs:
-                        node_name = fc.data_path.split('nodes["')[1].split('"]')[0] if 'nodes["' in fc.data_path else ""
+                        node_name = fc.data_path.split('nodes["')[1].split('"]')[0]
                         node_obj = m.node_tree.nodes.get(node_name)
                         if node_obj and node_obj.type == "VALUE":
                             alpha_fc = fc
                             invert_fac = False
                             break
                 if alpha_fc is not None:
-                    for f in range(frame_start, frame_end + 1, 2):
+                    raw_opac = []
+                    for f in range(frame_start, frame_end + 1):
                         t = round((f - frame_start) / fps, 4)
                         raw_v = float(alpha_fc.evaluate(f))
                         opac = max(0.0, min(1.0, (1.0 - raw_v) if invert_fac else raw_v))
-                        info["opacity_track"].append([t, round(opac, 4)])
+                        raw_opac.append([t, round(opac, 4)])
+                    info["opacity_track"] = dedup_scalar_track(raw_opac)
                     info["fade_track"] = list(info["opacity_track"])
                 else:
-                    ramp_fc = next(
-                        (
-                            fc for fc in ad.action.fcurves
-                            if "color_ramp.elements[1].position" in fc.data_path
-                            and "Color Ramp.001" in fc.data_path
-                        ),
-                        None,
-                    )
+                    ramp_fc = None
+                    for fc in action_fcs:
+                        if "color_ramp.elements[" in fc.data_path and "].position" in fc.data_path and 'nodes["' in fc.data_path:
+                            rname = fc.data_path.split('nodes["')[1].split('"]')[0]
+                            rnode = m.node_tree.nodes.get(rname)
+                            if rnode and rnode.type == "VALTORGB":
+                                ramp_fc = fc
+                                break
                     if ramp_fc is not None:
-                        for f in range(frame_start, frame_end + 1, 2):
+                        raw_diss = []
+                        for f in range(frame_start, frame_end + 1):
                             t = round((f - frame_start) / fps, 4)
                             dv = max(0.0, min(1.0, float(ramp_fc.evaluate(f))))
-                            info["dissolve_track"].append([t, round(dv, 4)])
+                            raw_diss.append([t, round(dv, 4)])
+                        info["dissolve_track"] = dedup_scalar_track(raw_diss)
         mats[m.name] = info
     return mats
 
@@ -1163,16 +1227,17 @@ def export_cutscene(cutscene_id: str):
     out_dir = os.path.join(STAGING_ROOT, cutscene_id)
     os.makedirs(out_dir, exist_ok=True)
     os.makedirs(CUTSCENE_ANIMS_DIR, exist_ok=True)
-    tex_map, sfx_map = index_repo_assets(include_cutscene_textures=True, multi=False)
+    tex_map, sfx_map = index_repo_assets(include_cutscene_textures=True, multi=False, extra_dirs=rules.get("asset_scan_dirs"))
 
     unhide_set = set(mf.get("unhide_collections", []))
     exclude_set = set(mf.get("exclude_collections", []))
+    preserve_flags = set(mf.get("unhide_preserve_object_flags", []))
     active_colls, excluded_colls = set(), set()
     collect_collection_visibility(bpy.context.view_layer.layer_collection, False, unhide_set, exclude_set, active_colls, excluded_colls)
 
     for cname in unhide_set:
         coll = bpy.data.collections.get(cname)
-        if coll and cname != "BaseMESH":
+        if coll and cname not in preserve_flags:
             for o in coll.objects:
                 o.hide_render = False
                 o.hide_viewport = False
@@ -1262,7 +1327,7 @@ def export_cutscene(cutscene_id: str):
         scene.frame_set(frame_start)
         arm_scale = [round(abs(float(s)), 5) for s in arm.scale]
         rpos, rrot, _rscl = mat_to_godot_obj(arm.matrix_world)
-        actor_meta[arm_name] = {
+        actor_entry = {
             "scene": identity["scene"],
             "kind": identity["kind"],
             "rig_kind": rig_kind,
@@ -1273,6 +1338,9 @@ def export_cutscene(cutscene_id: str):
             "root_rot": [round(float(v), 6) for v in rrot],
             "root_scale": arm_scale,
         }
+        if cfg.get("shading_mode"):
+            actor_entry["shading_mode"] = str(cfg["shading_mode"])
+        actor_meta[arm_name] = actor_entry
 
         # Explicit-only repo clip check (NO fuzzy matching)
         forced_repo = str(cfg.get("reuse_clip", ""))
@@ -1316,7 +1384,7 @@ def export_cutscene(cutscene_id: str):
                 if arm_p.pose.bones.get(o.parent_bone) is not None:
                     exact_kfs = set()
                     if o.animation_data and o.animation_data.action:
-                        for fc in o.animation_data.action.fcurves:
+                        for fc in _iter_action_fcurves(o.animation_data.action, getattr(o.animation_data, "action_slot", None)):
                             for kp in fc.keyframe_points:
                                 kf = int(round(kp.co.x))
                                 if frame_start <= kf <= frame_end:
@@ -1412,7 +1480,7 @@ def export_cutscene(cutscene_id: str):
             continue
         name_map[o.name] = clean_name(o.name)
         ad = o.animation_data
-        has_hr = bool(ad and ad.action and any("hide_render" in fc.data_path or "hide_viewport" in fc.data_path for fc in ad.action.fcurves))
+        has_hr = bool(ad and ad.action and any("hide_render" in fc.data_path or "hide_viewport" in fc.data_path for fc in _iter_action_fcurves(ad.action, getattr(ad, "action_slot", None))))
         is_energy_mesh = (
             o.type == "MESH"
             and not o.hide_render
@@ -1467,6 +1535,7 @@ def export_cutscene(cutscene_id: str):
     sampled = sample_timeline_single_pass(
         scene, frame_start, frame_end, fps,
         cam_objs, vis_targets, lights_objs, gn_anim_parents, crowd_anim_objs, actor_objs, pose_mesh_map,
+        point_light_energy_scale=float(rules.get("point_light_energy_scale", 0.001)),
     )
     for g in geonodes:
         g["parent_anim"] = sampled["geonode_anims"].get(g["parent"])
@@ -1496,13 +1565,15 @@ def export_cutscene(cutscene_id: str):
         )
         bake_objects([arm], frame_start, frame_end, {"POSE"})
         pose_action = arm.animation_data.action.copy() if (arm.animation_data and arm.animation_data.action) else bpy.data.actions.new(name=f"{aclean}_PoseAction")
-        for fc in [c for c in pose_action.fcurves if not c.data_path.startswith("pose.bones")]:
-            pose_action.fcurves.remove(fc)
+        arm_slot = getattr(arm.animation_data, "action_slot", None) if arm.animation_data else None
+        for owner_fcs, fc in list(_iter_action_fcurve_owners(pose_action, arm_slot)):
+            if not fc.data_path.startswith("pose.bones"):
+                owner_fcs.remove(fc)
         shift_action_keyframes(pose_action, -frame_start)
 
         rspec_p = rig_catalog.get(rig_kind, {})
         if rspec_p.get("strip_end_bones", rspec_p.get("role") == "enemy"):
-            strip_enemy_end_bones(arm)
+            strip_enemy_end_bones(arm, int(rspec_p.get("expected_bone_count", 0)))
 
         rig_clips.setdefault(rig_kind, []).append({
             "clip_name": aclean,
@@ -1571,6 +1642,7 @@ def export_cutscene(cutscene_id: str):
             tr = canon_arm.animation_data.nla_tracks.new()
             tr.name = cname
             st = tr.strips.new(cname, 0, e["pose_action"])
+            _bind_nla_strip_slot(st, e["pose_action"])
             st.frame_start = 0
             st.frame_end = frame_end - frame_start
             tr.mute = False
@@ -1578,6 +1650,7 @@ def export_cutscene(cutscene_id: str):
                 mtr = proxy.data.shape_keys.animation_data.nla_tracks.new()
                 mtr.name = cname
                 mst = mtr.strips.new(cname, 0, e["morph_action"])
+                _bind_nla_strip_slot(mst, e["morph_action"])
                 mst.frame_start = 0
                 mst.frame_end = frame_end - frame_start
                 mtr.mute = False
@@ -1625,6 +1698,7 @@ def export_cutscene(cutscene_id: str):
     bpy.ops.object.select_all(action="DESELECT")
     prop_sel = []
     mat_user_counts = {}
+    rain_excl = set(mf.get("rain_exclude_objects", ["Rain"]))
     for o in bpy.context.view_layer.objects:
         if o.name in skip_names or o.type in ("CAMERA", "LIGHT", "ARMATURE"):
             continue
@@ -1640,7 +1714,7 @@ def export_cutscene(cutscene_id: str):
             continue
         if crowd_prefix and o.name.startswith(crowd_prefix):
             continue
-        if o.name in ("Plane.011", "Rain") and mf.get("has_rain", False):
+        if o.name in rain_excl and mf.get("has_rain", False):
             continue
         name_map[o.name] = clean_name(o.name)
         if o.type == "MESH" and o.data:
@@ -1656,6 +1730,10 @@ def export_cutscene(cutscene_id: str):
     if prop_sel:
         bpy.context.view_layer.objects.active = prop_sel[0]
     props_glb_path = os.path.join(out_dir, f"props_vfx_{cutscene_id}.glb")
+    props_img_fmt = str(
+        rules.get("props_export_image_format")
+        or ("AUTO" if str(rules.get("default_material_mode", "pbr")).lower() == "pbr" else "NONE")
+    )
     bpy.ops.export_scene.gltf(
         filepath=props_glb_path,
         export_format="GLB",
@@ -1666,7 +1744,7 @@ def export_cutscene(cutscene_id: str):
         export_animation_mode="SCENE",
         export_force_sampling=True,
         export_materials="EXPORT",
-        export_image_format="NONE",
+        export_image_format=props_img_fmt,
         export_lights=False,
         export_cameras=False,
     )
@@ -1675,7 +1753,15 @@ def export_cutscene(cutscene_id: str):
     mats_data = extract_materials_meta(tex_map, frame_start, frame_end, fps, mat_user_counts)
     material_swaps = derive_material_swaps(actor_meshes_by_actor, sampled["visibility"], rules)
 
-    sky_obj = bpy.data.objects.get("Sky")
+    sky_obj = None
+    sky_rules = [r for r in rules.get("exact_or_prefix_rules", []) if isinstance(r, dict) and r.get("kind") == "sky"]
+    for sr in sky_rules:
+        alt_eq = str(sr.get("alt_node_equals", ""))
+        if alt_eq and bpy.data.objects.get(alt_eq) is not None:
+            sky_obj = bpy.data.objects.get(alt_eq)
+            break
+    if sky_obj is None:
+        sky_obj = bpy.data.objects.get("Sky")
     sky_flip_v = bool(sky_obj and (sky_obj.scale.y < 0.0 or sky_obj.scale.z < 0.0))
 
     final_cuts = sampled.get("camera_cuts") or cuts

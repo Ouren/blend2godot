@@ -26,11 +26,14 @@ static func _load_optional_tex(tex_path: String) -> Texture2D:
 	return load(tex_path) as Texture2D
 
 
-func init_from_dicts(p_rules: Dictionary, p_manifests: Dictionary = {}, load_gpu_resources: bool = true) -> bool:
+func init_from_dicts(p_rules: Dictionary, p_manifests: Dictionary = {}, load_gpu_resources: bool = true, out_errors: Array = []) -> bool:
 	rules = p_rules
 	manifests = p_manifests
 	if not load_gpu_resources:
-		return not rules.is_empty()
+		if rules.is_empty():
+			out_errors.append({"stage": &"config", "code": &"RESOURCE_INIT_FAILED", "message": "Rules dictionary is empty", "node_path": ""})
+			return false
+		return true
 
 	var reg: Dictionary = rules.get("shader_registry", {})
 	for skey in reg.keys():
@@ -39,7 +42,12 @@ func init_from_dicts(p_rules: Dictionary, p_manifests: Dictionary = {}, load_gpu
 			continue
 		var sh := load(spath) as Shader
 		if sh == null:
-			printerr("ERROR: Failed to load shader '", skey, "' from ", spath)
+			out_errors.append({
+				"stage": &"config",
+				"code": &"RESOURCE_INIT_FAILED",
+				"message": "Failed to load shader '%s' from %s" % [skey, spath],
+				"node_path": spath,
+			})
 			return false
 		shaders[str(skey)] = sh
 
@@ -67,7 +75,12 @@ func init_from_dicts(p_rules: Dictionary, p_manifests: Dictionary = {}, load_gpu
 	]:
 		var cfg_p := str(pair[1])
 		if not cfg_p.is_empty() and pair[2] == null:
-			printerr("ERROR: Failed to load configured shared_textures.", pair[0], " at ", cfg_p)
+			out_errors.append({
+				"stage": &"config",
+				"code": &"RESOURCE_INIT_FAILED",
+				"message": "Failed to load configured shared_textures.%s at %s" % [pair[0], cfg_p],
+				"node_path": cfg_p,
+			})
 			return false
 	return true
 
@@ -407,7 +420,13 @@ func build_actor_form_swaps(
 	return swaps
 
 
-func apply_vfx_rule_params(sm: ShaderMaterial, r: Dictionary, meta: Dictionary) -> void:
+func apply_vfx_rule_params(
+	sm: ShaderMaterial,
+	r: Dictionary,
+	meta: Dictionary,
+	mat_name: String = "",
+	vfx_opacity_scales: Dictionary = {}
+) -> void:
 	if r.has("use_noise_tex"):
 		sm.set_shader_parameter(&"use_noise_tex", float(r["use_noise_tex"]))
 	if r.has("noise"):
@@ -431,7 +450,8 @@ func apply_vfx_rule_params(sm: ShaderMaterial, r: Dictionary, meta: Dictionary) 
 	elif bool(meta.get("radial_mode", false)):
 		sm.set_shader_parameter(&"radial_mode", 1.0)
 	if r.has("opacity_scale"):
-		meta["vfx_opacity_scale"] = float(r["opacity_scale"])
+		if not mat_name.is_empty():
+			vfx_opacity_scales[mat_name] = float(r["opacity_scale"])
 	if r.has("opacity"):
 		var opac := float(r["opacity"])
 		var add_p = sm.get_shader_parameter(&"additive_mix")
@@ -493,7 +513,8 @@ func apply_vfx_rule_params(sm: ShaderMaterial, r: Dictionary, meta: Dictionary) 
 			sm.set_shader_parameter(&"color_a", srgb_e)
 			sm.set_shader_parameter(&"color_b", srgb_e.lerp(Color(1.0, 1.0, 1.0, 1.0), 0.35))
 		if not r.has("opacity_scale") and em_str > 1.01:
-			meta["vfx_opacity_scale"] = clampf(pow(em_str, 1.0 / 2.2) * 1.4, 1.0, 3.0)
+			if not mat_name.is_empty():
+				vfx_opacity_scales[mat_name] = clampf(pow(em_str, 1.0 / 2.2) * 1.4, 1.0, 3.0)
 
 
 func _build_exact_rule_material(
@@ -502,7 +523,10 @@ func _build_exact_rule_material(
 	meta: Dictionary,
 	sky_tex_path: String,
 	mesh_extent: float,
-	cid: String
+	cid: String,
+	sky_uses_repo_glb: bool = false,
+	mat_name: String = "",
+	vfx_opacity_scales: Dictionary = {}
 ) -> Material:
 	var textures: Array = meta.get("textures", [])
 	var kind := str(r.get("kind", ""))
@@ -521,7 +545,7 @@ func _build_exact_rule_material(
 			elif "Night" in sky_tex_path:
 				preset = 2
 			s_sky.set_shader_parameter(&"sky_preset", preset)
-			var do_flip := bool(tl.get("sky_flip_v", false)) and not bool(tl.get("_sky_uses_repo_glb", false))
+			var do_flip := bool(tl.get("sky_flip_v", false)) and not sky_uses_repo_glb
 			s_sky.set_shader_parameter(&"flip_v", 1.0 if do_flip else 0.0)
 		if not sky_tex_path.is_empty() and ResourceLoader.exists(sky_tex_path):
 			s_sky.set_shader_parameter(&"sky_tex", load(sky_tex_path))
@@ -668,7 +692,7 @@ func _build_exact_rule_material(
 	if kind == "vfx":
 		var smg := ShaderMaterial.new()
 		smg.shader = get_shader("vfx")
-		apply_vfx_rule_params(smg, r, meta)
+		apply_vfx_rule_params(smg, r, meta, mat_name, vfx_opacity_scales)
 		return smg
 	return null
 
@@ -681,7 +705,9 @@ func get_or_build_prop_material(
 	sky_tex_path: String,
 	cache: Dictionary,
 	mesh_extent: float = 0.0,
-	cid: String = ""
+	cid: String = "",
+	sky_uses_repo_glb: bool = false,
+	vfx_opacity_scales: Dictionary = {}
 ) -> Material:
 	var exact_rule := match_exact_or_prefix_rule(node_name, mat_name, rules)
 	var key := mat_name if not mat_name.is_empty() else ("__node__" + node_name)
@@ -696,7 +722,7 @@ func get_or_build_prop_material(
 	var mat: Material = null
 
 	if not exact_rule.is_empty():
-		mat = _build_exact_rule_material(exact_rule, tl, meta, sky_tex_path, mesh_extent, cid)
+		mat = _build_exact_rule_material(exact_rule, tl, meta, sky_tex_path, mesh_extent, cid, sky_uses_repo_glb, mat_name, vfx_opacity_scales)
 
 	if mat == null:
 		var vr := match_vfx_override(mat_name, rules, cid)
@@ -710,7 +736,7 @@ func get_or_build_prop_material(
 			smv.set_shader_parameter(&"dissolve_cutoff", -0.2)
 			smv.set_shader_parameter(&"color_a", Color(1.0, 0.90, 0.30, 1.0))
 			smv.set_shader_parameter(&"color_b", Color(1.0, 0.55, 0.08, 1.0))
-			apply_vfx_rule_params(smv, vr, meta)
+			apply_vfx_rule_params(smv, vr, meta, mat_name, vfx_opacity_scales)
 			if bool(vr.get("use_meta_colors", false)) and colors.size() >= 1:
 				var ca := color_from_arr(colors[0])
 				var cb := color_from_arr(colors[1]) if colors.size() >= 2 else ca
@@ -755,8 +781,8 @@ func get_or_build_prop_material(
 	return mat
 
 
-func validate_material_textures(mat_cache: Dictionary) -> bool:
-	var ok := true
+func collect_material_texture_errors(mat_cache: Dictionary) -> Array[Dictionary]:
+	var errs: Array[Dictionary] = []
 	var reg: Dictionary = rules.get("shader_registry", {})
 	var path_to_reqs: Dictionary = {}
 	for skey in reg.keys():
@@ -768,22 +794,22 @@ func validate_material_textures(mat_cache: Dictionary) -> bool:
 		if not (m is ShaderMaterial):
 			continue
 		var sm := m as ShaderMaterial
+		var key_s := str(key)
 		var ubt = sm.get_shader_parameter(&"use_base_tex")
 		if ubt != null and float(ubt) > 0.5 and not (sm.get_shader_parameter(&"base_tex") is Texture2D):
-			printerr("TEXTURE FAIL: Material '", key, "' has use_base_tex>0.5 but null base_tex")
-			ok = false
+			errs.append({"stage": &"validate_materials", "code": &"VALIDATION_TEXTURE_FAILED", "message": "Material '%s' has use_base_tex>0.5 but null base_tex" % key_s, "node_path": key_s})
 		var unt = sm.get_shader_parameter(&"use_noise_tex")
 		if unt != null and float(unt) > 0.5 and not (sm.get_shader_parameter(&"noise_tex") is Texture2D):
-			printerr("TEXTURE FAIL: Material '", key, "' has use_noise_tex>0.5 but null noise_tex")
-			ok = false
+			errs.append({"stage": &"validate_materials", "code": &"VALIDATION_TEXTURE_FAILED", "message": "Material '%s' has use_noise_tex>0.5 but null noise_tex" % key_s, "node_path": key_s})
 		var unr = sm.get_shader_parameter(&"use_noise_ramp")
 		if unr != null and float(unr) > 0.5 and not (sm.get_shader_parameter(&"noise_tex") is Texture2D):
-			printerr("TEXTURE FAIL: Material '", key, "' has use_noise_ramp>0.5 but null noise_tex")
-			ok = false
+			errs.append({"stage": &"validate_materials", "code": &"VALIDATION_TEXTURE_FAILED", "message": "Material '%s' has use_noise_ramp>0.5 but null noise_tex" % key_s, "node_path": key_s})
 		if sm.shader != null and path_to_reqs.has(sm.shader.resource_path):
 			for req_name in path_to_reqs[sm.shader.resource_path]:
 				if not (sm.get_shader_parameter(StringName(str(req_name))) is Texture2D):
-					printerr("TEXTURE FAIL: Material '", key, "' missing required uniform ", req_name)
-					ok = false
-	print("Validated ", mat_cache.size(), " materials: ", "PASS" if ok else "FAIL")
-	return ok
+					errs.append({"stage": &"validate_materials", "code": &"VALIDATION_TEXTURE_FAILED", "message": "Material '%s' missing required uniform %s" % [key_s, str(req_name)], "node_path": key_s})
+	return errs
+
+
+func validate_material_textures(mat_cache: Dictionary) -> bool:
+	return collect_material_texture_errors(mat_cache).is_empty()

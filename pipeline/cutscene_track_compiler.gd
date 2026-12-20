@@ -567,7 +567,13 @@ static func build_fade_tracks(
 	fade_rect.color = Color(base_c.r, base_c.g, base_c.b, 0.0)
 
 
-static func build_opacity_tracks(targets: Dictionary, mats_meta: Dictionary, root: Node3D, anim: Animation) -> void:
+static func build_opacity_tracks(
+	targets: Dictionary,
+	mats_meta: Dictionary,
+	root: Node3D,
+	anim: Animation,
+	vfx_opacity_scales: Dictionary = {}
+) -> void:
 	for mname in targets.keys():
 		if not mats_meta.has(mname):
 			continue
@@ -582,7 +588,7 @@ static func build_opacity_tracks(targets: Dictionary, mats_meta: Dictionary, roo
 		var mi_node := root.get_node_or_null(NodePath(mi_rel)) as MeshInstance3D
 		if mi_node == null:
 			continue
-		var scale_f := float(mats_meta[mname].get("vfx_opacity_scale", 1.0))
+		var scale_f := float(vfx_opacity_scales.get(mname, mats_meta[mname].get("vfx_opacity_scale", 1.0)))
 		var raw_mat := mi_node.get_surface_override_material(surf_idx)
 		var sm := raw_mat as ShaderMaterial
 		if sm == null and raw_mat is BaseMaterial3D:
@@ -838,4 +844,3 @@ static func populate_actor_used_meshes_and_windows(
 				flat.append(float(iv[0]))
 				flat.append(float(iv[1]))
 			ac.active_windows = flat
-			print("ACTOR_ACTIVE_WINDOWS %s -> %s" % [ac.actor_name, str(flat)])

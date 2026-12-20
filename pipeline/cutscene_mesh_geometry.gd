@@ -202,7 +202,7 @@ static func _is_closed_manifold(verts: PackedVector3Array, idx: PackedInt32Array
 	return true
 
 
-static func fix_negative_volume_mesh(mesh: Mesh, node_name: String) -> Mesh:
+static func fix_negative_volume_mesh(mesh: Mesh, node_name: String, verbose: bool = false) -> Mesh:
 	if mesh == null or mesh.get_surface_count() == 0:
 		return mesh
 	# Godot ArrayMesh uses CW front-face winding, so outward-facing closed meshes
@@ -243,7 +243,7 @@ static func fix_negative_volume_mesh(mesh: Mesh, node_name: String) -> Mesh:
 			continue
 		var flip_this := surf_closed[s] and surf_vols[s] > 1e-8
 		var new_arrs := _flip_surface_arrays(arrs, false, false) if flip_this else arrs.duplicate()
-		if flip_this:
+		if flip_this and verbose:
 			print("FIXED_INVERTED_NORMALS: %s surf=%d vol=%.8f" % [node_name, s, surf_vols[s]])
 		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, new_arrs)
 		var orig_mat := mesh.surface_get_material(s)
@@ -323,7 +323,7 @@ static func partition_geonodes_bucket(
 	active_cam_ctx: Array,
 	use_impostors: bool,
 	rules: Dictionary,
-	get_mesh_and_tex: Callable
+	resolved_groups: Array
 ) -> Dictionary:
 	var total_bucket_insts := 0
 	for g in groups:
@@ -334,14 +334,15 @@ static func partition_geonodes_bucket(
 	var mesh_subgroups: Dictionary = {}
 	var j_counter := 0
 
-	for g in groups:
+	for gi in groups.size():
+		var g: Dictionary = groups[gi]
 		var xforms: Array = g.get("transforms", [])
-		var src_mesh := str(g.get("source_mesh", ""))
-		var mat_name := str(g.get("material", ""))
-		var detected := CutsceneMaterialCompiler.detect_enemy_species_and_texture(src_mesh, mat_name, rules)
-		var pair: Array = get_mesh_and_tex.call(src_mesh, mat_name)
-		var mesh_res: Mesh = pair[0]
-		var tex_path: String = pair[1]
+		var rg: Array = resolved_groups[gi] if gi < resolved_groups.size() else []
+		if rg.size() < 3:
+			continue
+		var mesh_res: Mesh = rg[0]
+		var tex_path: String = str(rg[1])
+		var detected: Dictionary = rg[2]
 		if mesh_res == null or detected.is_empty():
 			continue
 		var kind := str(detected["kind"])
@@ -518,7 +519,8 @@ static func batch_static_identical_children(
 	cfg_res: CutsceneConfig,
 	root: Node3D,
 	cid: String,
-	props_out_dir: String
+	props_out_dir: String,
+	verbose: bool = false
 ) -> void:
 	if props_dir == null or root == null:
 		return
@@ -650,7 +652,8 @@ static func batch_static_identical_children(
 					replaced_paths[m_i.mesh.resource_path] = true
 				holder.remove_child(m_i)
 				m_i.free()
-			print("BATCHED_STATIC_PROPS %s/%s: %d -> 1 (%s)" % [holder.name, batched.name, mis.size(), bpath])
+			if verbose:
+				print("BATCHED_STATIC_PROPS %s/%s: %d -> 1 (%s)" % [holder.name, batched.name, mis.size(), bpath])
 
 	if not replaced_paths.is_empty():
 		var still_used: Dictionary = {}

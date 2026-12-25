@@ -151,6 +151,22 @@ func play_story_cutscene(cutscene_id: String) -> void:
 	overlay.queue_free()
 ```
 
+### Timeline Markers, Camera Shake, DoF & Letterboxing
+
+Author timed cues directly as Blender timeline markers:
+- `SUBTITLE: Speaker | Text | 2.5s` (trailing `s` optional; emits `subtitle_changed` and renders in `SubtitlePanel`; set `CutsceneController.translate_subtitles = true` to pass speaker/text through `tr()`)
+- `SHAKE: 0.35 | 0.6s` (intensity clamped to `0..5`, duration `0.05..10s`, default `0.45s`; deterministic, scrub-safe quadratic trauma offset on the active `Camera3D`)
+- `EVENT: door_open | power=2` (emits `cutscene_event(name, payload)` and supports `CutsceneController.jump_to_event("door_open")`)
+
+Additional runtime options:
+- **Letterboxing**: `CutsceneOverlay.set_letterbox(0.1)` (or export `letterbox_height` in `0.0..0.25`) toggles black top/bottom bars behind subtitles and the skip bar.
+- **Depth of Field**: Blender camera DoF (`use_dof = True`) exports `focus_distance` and `fstop` and compiles to `CameraAttributesPractical` (renders on Forward+/Mobile; degrades gracefully with a benign warning on `GL Compatibility`).
+
+### Editor Integrations
+
+- **Godot 4.6 Plugin (`addons/blend2godot/`)**: Installed by default with `install.py` (skip with `--no-addon`). Enable **Project Settings -> Plugins -> blend2godot** to open the bottom-panel `Cutscenes` dock with Refresh, Convert, Rebuild, Inspect, Report, Test, Open Scene, async CLI execution, and `Auto-reload` polling `<staging>/_live_reload.json`.
+- **Blender 4.3–5.1+ Bridge Add-on (`blender_addon/`)**: Install `blender_addon/blend2godot_bridge.py` (extension metadata in `blender_addon/blender_manifest.toml`) to get the `View3D > Sidebar > blend2godot` panel with scene preflight checks (frame range/FPS, cameras, armatures, VSE strips, missing external textures), one-click `SUBTITLE:` / `SHAKE:` / `EVENT:` marker operators, and non-blocking `Export to Godot`.
+
 ### Interactive Debug Launcher
 
 Run `res://Cutscenes/Debug/CutsceneDebugLauncher.tscn` (`F6` in the Godot editor) to launch cataloged scenes standalone or via `CutsceneOverlay`, pause/resume/replay, scrub the timeline, or step frame by frame at 60 FPS (`Space` play/pause/replay, `R` restart, `Left`/`Right` step, `1`-`9` launch).
@@ -225,7 +241,7 @@ Run the standalone Python contract, installer, config, shader, and hygiene tests
 python -m unittest discover -s pipeline -p "test_*.py" -v
 ```
 
-[ci.yml](.github/workflows/ci.yml) runs `py_compile` across `install.py` and `pipeline/*.py` followed by the `unittest` suite on both `ubuntu-latest` and `windows-latest` (Python 3.11) on every push to `main` and pull request.
+[ci.yml](.github/workflows/ci.yml) runs `py_compile` across `install.py`, `pipeline/*.py`, `examples/*.py`, and `blender_addon/*.py` followed by the `unittest` suite on both `ubuntu-latest` and `windows-latest` (Python 3.11) on every push to `main` and pull request.
 
 ---
 

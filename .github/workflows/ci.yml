@@ -30,7 +30,7 @@ jobs:
           pip install numpy pillow
 
       - name: Syntax-check Python files
-        run: python -c "import pathlib, py_compile; files = [pathlib.Path('install.py')] + sorted(pathlib.Path('pipeline').glob('*.py')); [py_compile.compile(str(f), doraise=True) for f in files]; print(f'Compiled {len(files)} Python files OK')"
+        run: python -c "import pathlib, py_compile; files = [pathlib.Path('install.py')] + sorted(pathlib.Path('pipeline').glob('*.py')) + sorted(pathlib.Path('examples').glob('*.py')) + sorted(pathlib.Path('blender_addon').glob('*.py')); [py_compile.compile(str(f), doraise=True) for f in files]; print(f'Compiled {len(files)} Python files OK')"
 
       - name: Run Python unit tests
         run: python -m unittest discover -s pipeline -p "test_*.py" -v

@@ -8,6 +8,7 @@ uniform sampler2D noise_tex : filter_linear_mipmap, repeat_enable;
 uniform sampler2D portal_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform float use_baked_tex : hint_range(0.0, 1.0) = 0.0;
 uniform float opacity : hint_range(0.0, 1.0) = 1.0;
+uniform float emission_boost : hint_range(0.0, 4.0) = 1.0;
 
 float hash2(vec2 p) {
 	p = fract(p * vec2(123.34, 456.21));
@@ -38,13 +39,12 @@ void fragment() {
 			vec4 tb = texture(portal_tex, UV);
 			float rad_b = clamp(1.0 - length(UV - vec2(0.5)), 0.0, 1.0);
 			float ab = clamp(opacity * smoothstep(0.05, 0.45, rad_b), 0.0, 1.0);
-			ALBEDO = tb.rgb * ab;
+			ALBEDO = clamp(tb.rgb * emission_boost, vec3(0.0), vec3(1.0)) * ab;
 			ALPHA = ab;
 		} else {
-			float sp = (portal_layer == 1) ? 0.08 : ((portal_layer == 2) ? -0.12 : 0.16);
-			vec4 ts = texture(portal_tex, vec2(UV.x + cutscene_time * sp, UV.y));
+			vec4 ts = texture(portal_tex, UV);
 			float ab_s = clamp(ts.a * opacity, 0.0, 1.0);
-			ALBEDO = ts.rgb * ab_s;
+			ALBEDO = clamp(ts.rgb * emission_boost, vec3(0.0), vec3(1.0)) * ab_s;
 			ALPHA = ab_s;
 		}
 	} else {

@@ -99,13 +99,14 @@ void fragment() {
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 	vec3 col_lin = pow(max(col, vec3(0.0)), vec3(2.2));
 	vec3 target_shadow_lin = mix(col_lin, shadow_color.rgb, shadow_mix);
-	vec3 target_shadow = pow(max(target_shadow_lin, vec3(0.0)), vec3(1.0 / 2.2));
-	v_shadow_mult = clamp(target_shadow / max(col, vec3(0.004)), vec3(0.0), vec3(8.0));
+	// DIFFUSE_LIGHT is accumulated in linear space in GL Compatibility, so Godot
+	// encodes pow(col_lin * DIFFUSE_LIGHT, 1/2.2) back to sRGB automatically.
+	v_shadow_mult = clamp(target_shadow_lin / max(col_lin, vec3(0.0005)), vec3(0.0), vec3(8.0));
 	vec3 rim_col_out = pow(max(rim_color.rgb, vec3(0.0)), vec3(1.0 / 2.2));
 #else
 	vec3 col_lin = max(col, vec3(0.0));
 	vec3 target_shadow_lin = mix(col_lin, shadow_color.rgb, shadow_mix);
-	v_shadow_mult = clamp(target_shadow_lin / max(col_lin, vec3(0.004)), vec3(0.0), vec3(8.0));
+	v_shadow_mult = clamp(target_shadow_lin / max(col_lin, vec3(0.0005)), vec3(0.0), vec3(8.0));
 	vec3 rim_col_out = rim_color.rgb;
 #endif
 

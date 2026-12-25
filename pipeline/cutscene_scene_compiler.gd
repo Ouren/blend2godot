@@ -405,8 +405,10 @@ func _execute_pipeline(ctx: _CompileContext, spec: CompileSpec) -> void:
 			return
 		ctx.loaded_cutscene_libs[str(rig_k)] = lib
 
-	# 6. Actors + root tracks + clip tracks
+	# 6. Actors + root tracks + clip tracks + self-contained Auto-Actors
 	if not _build_actors(ctx):
+		return
+	if not _build_auto_actors(ctx):
 		return
 
 	# 7. Cameras + cuts (before props so camera-attached VFX can parent cleanly)
@@ -462,8 +464,9 @@ func _execute_pipeline(ctx: _CompileContext, spec: CompileSpec) -> void:
 	if bool(ctx.tl.get("has_rain", false)):
 		_build_rain(ctx)
 
-	# 12. Audio cues
+	# 12. Audio cues & Timeline Marker Events
 	ctx.cfg_res.audio_cues = _build_audio_cues(ctx, ctx.tl.get("audio_cues", []))
+	ctx.cfg_res.events = _build_events(ctx.tl.get("events", []))
 
 	# 13. ShaderPrewarmRig & Config Resource
 	var all_mats: Dictionary = ctx.mat_cache.duplicate()
@@ -610,8 +613,8 @@ func _load_glb(ctx: _CompileContext, path: String) -> Node:
 func _clean_stale_outputs(ctx: _CompileContext) -> void:
 	var cid := ctx.cid
 	for info in [
-		[ctx.props_dir, ["%s_m" % cid, "%s_batch_" % cid]],
-		[ctx.data_dir, ["%s_gn_" % cid, "%s_crowd_" % cid, "%s_cam_anim" % cid, "%s_config" % cid]],
+		[ctx.props_dir, ["%s_m" % cid, "%s_batch_" % cid, "%s_aa_" % cid]],
+		[ctx.data_dir, ["%s_gn_" % cid, "%s_crowd_" % cid, "%s_cam_anim" % cid, "%s_config" % cid, "%s_aa_" % cid]],
 	]:
 		var dir_path: String = info[0]
 		var prefixes: Array = info[1]
@@ -810,6 +813,149 @@ func _build_actors(ctx: _CompileContext) -> bool:
 	return true
 
 
+func _build_auto_actors(ctx: _CompileContext) -> bool:
+	var autos: Array = ctx.tl.get("auto_actors", [])
+	if autos.is_empty():
+		return true
+	var aa_mesh_counter := 0
+	for ent_v in autos:
+		if not (ent_v is Dictionary):
+			continue
+		var ent := ent_v as Dictionary
+		var clean := CutsceneTrackCompiler.clean_name(str(ent.get("name", ent.get("raw_name", "AutoActor"))))
+		var glb_path := str(ent.get("glb", ""))
+		if glb_path.is_empty():
+			continue
+		if not glb_path.is_absolute_path() and not glb_path.begins_with("res://") and not glb_path.begins_with("user://") and not ctx.staging_root.is_empty():
+			glb_path = ctx.staging_root.path_join(glb_path)
+		var loaded_root := _load_glb(ctx, glb_path)
+		if loaded_root == null:
+			return false
+		ctx.track_temp(loaded_root)
+
+		var actor_root := Node3D.new()
+		actor_root.name = clean
+		ctx.actors_dir.add_child(actor_root)
+		actor_root.owner = ctx.root
+
+		var src_ap := loaded_root.find_child("AnimationPlayer", true, false) as AnimationPlayer
+		var top_children: Array[Node] = []
+		for ch in loaded_root.get_children():
+			if ch == src_ap:
+				continue
+			top_children.append(ch)
+		for ch in top_children:
+			loaded_root.remove_child(ch)
+			_clear_owner_recursive(ch)
+			actor_root.add_child(ch)
+			_set_owner_recursive(ch, ctx.root)
+
+		# Save every mesh inside the Auto-Actor externally so .tscn stays inline-ArrayMesh-free
+		var walk_stack: Array[Node] = [actor_root]
+		while not walk_stack.is_empty():
+			var cur := walk_stack.pop_back() as Node
+			if cur is MeshInstance3D:
+				var mi := cur as MeshInstance3D
+				mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				mi.extra_cull_margin = 8.0
+				if mi.mesh != null:
+					aa_mesh_counter += 1
+					var m_path := "%s/%s_aa_%s_m%03d.res" % [ctx.props_dir, ctx.cid, clean, aa_mesh_counter]
+					var saved_m := _save_and_reload_res(ctx, mi.mesh, m_path) as Mesh
+					if saved_m != null:
+						mi.mesh = saved_m
+			for c in cur.get_children():
+				walk_stack.append(c)
+
+		# Ensure AnimationPlayer sits directly under actor_root for CutsceneController & validator
+		var ap := AnimationPlayer.new()
+		ap.name = "AnimationPlayer"
+		ap.root_node = NodePath("..")
+		actor_root.add_child(ap)
+		ap.owner = ctx.root
+
+		var clip_anim: Animation = null
+		if src_ap != null:
+			var time_shift := float(ent.get("frame_start", 1)) / maxf(float(ent.get("fps", 30.0)), 1.0)
+			var anim_list := src_ap.get_animation_list()
+			for an in anim_list:
+				var src_a := src_ap.get_animation(an)
+				if src_a == null or src_a.get_track_count() == 0:
+					continue
+				if clip_anim == null:
+					clip_anim = Animation.new()
+					clip_anim.length = ctx.duration
+					clip_anim.step = 1.0 / 60.0
+					clip_anim.loop_mode = Animation.LOOP_NONE
+				for ti in src_a.get_track_count():
+					var ttype := src_a.track_get_type(ti)
+					if ttype == Animation.TYPE_SCALE_3D and CutsceneTrackCompiler.is_identity_scale_track(src_a, ti):
+						continue
+					var orig_np := src_a.track_get_path(ti)
+					var node_names := orig_np.get_concatenated_names()
+					var sub_names := orig_np.get_concatenated_subnames()
+					if actor_root.get_node_or_null(NodePath(node_names)) == null:
+						continue
+					var dst_np := NodePath("%s:%s" % [node_names, sub_names]) if not sub_names.is_empty() else NodePath(node_names)
+					CutsceneTrackCompiler.clone_track(src_a, ti, clip_anim, dst_np, time_shift, true)
+
+		var saved_lib: AnimationLibrary = null
+		if clip_anim != null and clip_anim.get_track_count() > 0:
+			CutsceneTrackCompiler.strip_identity_tracks(clip_anim)
+			clip_anim.optimize(0.001, 0.001, 3)
+			clip_anim.compress(32768, 120, 4.0)
+			var lib := AnimationLibrary.new()
+			lib.add_animation(&"auto_clip", clip_anim)
+			var lib_path := "%s/%s_aa_%s_lib.res" % [ctx.data_dir, ctx.cid, clean]
+			saved_lib = _save_and_reload_res(ctx, lib, lib_path) as AnimationLibrary
+
+		ctx.actor_nodes[clean] = actor_root
+		var ac := CutsceneActorConfig.new()
+		ac.actor_name = clean
+		ac.kind = "auto"
+		ac.rig_role = "auto"
+		ac.shading_mode = "pbr"
+		ac.root_scale = Vector3.ONE
+		ac.cutscene_library = saved_lib
+		ctx.cfg_res.actor_configs.append(ac)
+		ctx.actor_cfgs_by_clean[clean] = ac
+		ctx.actor_cfgs_by_raw[str(ent.get("raw_name", clean))] = ac
+
+		if saved_lib != null:
+			var ct := CutsceneClipTrack.new()
+			ct.actor = clean
+			ct.library = &"cutscene"
+			ct.clip = &"auto_clip"
+			ct.start = 0.0
+			ct.end = ctx.duration
+			ct.rate = 1.0
+			ct.offset = 0.0
+			ct.loop = false
+			ctx.cfg_res.actor_clip_tracks.append(ct)
+	return true
+
+
+func _build_events(raw_events: Array) -> Array[CutsceneEvent]:
+	var out: Array[CutsceneEvent] = []
+	for ev_v in raw_events:
+		if not (ev_v is Dictionary):
+			continue
+		var d := ev_v as Dictionary
+		var ev := CutsceneEvent.new()
+		ev.time = maxf(0.0, float(d.get("time", 0.0)))
+		ev.name = str(d.get("name", ""))
+		ev.kind = str(d.get("kind", "marker"))
+		var p_v = d.get("payload", {})
+		ev.payload = (p_v as Dictionary).duplicate(true) if p_v is Dictionary else {}
+		out.append(ev)
+	out.sort_custom(func(a: CutsceneEvent, b: CutsceneEvent) -> bool:
+		if not is_equal_approx(a.time, b.time):
+			return a.time < b.time
+		return a.name < b.name
+	)
+	return out
+
+
 func _find_repo_glb_replacement(ctx: _CompileContext, node: Node) -> Dictionary:
 	if not (node is MeshInstance3D) or node.get_child_count() > 0:
 		return {}
@@ -886,9 +1032,10 @@ func _ingest_props(ctx: _CompileContext, working_props: Node3D) -> void:
 			if ctx.actor_nodes.has(ac):
 				target_parent = ctx.actor_nodes[ac]
 		elif prop_cam_parents.has(ch_raw) or prop_cam_parents.has(ch.name):
-			var p_cam := str(prop_cam_parents.get(ch_raw, prop_cam_parents.get(ch.name, "")))
-			if ctx.cam_nodes.has(p_cam):
-				target_parent = ctx.cam_nodes[p_cam]
+			# props_vfx GLB is exported with cameras excluded, so camera-parented props already
+			# carry world-space transforms and animation tracks; reparenting under Camera3D
+			# would double-transform them. Keep them under props_dir_node.
+			target_parent = ctx.props_dir_node
 
 		var final_node: Node = ch
 		var rep := _find_repo_glb_replacement(ctx, ch)

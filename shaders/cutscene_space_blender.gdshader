@@ -3,6 +3,7 @@ render_mode unshaded, cull_disabled, depth_draw_opaque;
 
 uniform sampler2D space_tex : source_color, filter_linear_mipmap, repeat_enable;
 uniform float use_baked_tex : hint_range(0.0, 1.0) = 0.0;
+uniform vec3 ambient_lift = vec3(0.0, 0.0, 0.0);
 
 varying vec3 v_dir;
 
@@ -34,7 +35,7 @@ void vertex() {
 
 void fragment() {
 	if (use_baked_tex > 0.5) {
-		ALBEDO = texture(space_tex, UV).rgb;
+		ALBEDO = clamp(texture(space_tex, UV).rgb + ambient_lift, vec3(0.0), vec3(1.0));
 	} else {
 		vec3 d = normalize(v_dir);
 		// Blender Space background: dark zenith with deep blue-violet nebula glow toward horizon & lower hemisphere

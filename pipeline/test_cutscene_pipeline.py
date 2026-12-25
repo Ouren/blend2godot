@@ -321,6 +321,98 @@ class TestCutsceneMathContract(unittest.TestCase):
             b2g.STAGING_ROOT = orig_staging
             pcfg.GODOT_USER_DIR = orig_user_dir
 
+    def test_parse_timeline_marker(self):
+        s3 = cmc.parse_timeline_marker("SUBTITLE:Hero|Watch out!|1.5", 31, 1, 30.0)
+        self.assertEqual(s3["time"], 1.0)
+        self.assertEqual(s3["kind"], "subtitle")
+        self.assertEqual(s3["payload"], {"speaker": "Hero", "text": "Watch out!", "duration": 1.5})
+
+        s2d = cmc.parse_timeline_marker("SUBTITLE:Heads up|2.0", 1, 1, 30.0)
+        self.assertEqual(s2d["payload"], {"speaker": "", "text": "Heads up", "duration": 2.0})
+
+        s2s = cmc.parse_timeline_marker("SUBTITLE:Guide|Hello there", 1, 1, 30.0)
+        self.assertEqual(s2s["payload"], {"speaker": "Guide", "text": "Hello there", "duration": 2.5})
+
+        s1 = cmc.parse_timeline_marker("SUBTITLE:Line only", 0, 1, 30.0)
+        self.assertEqual(s1["time"], 0.0)
+        self.assertEqual(s1["payload"], {"speaker": "", "text": "Line only", "duration": 2.5})
+
+        sh = cmc.parse_timeline_marker("SHAKE:0.75|0.4", 16, 1, 30.0)
+        self.assertEqual(sh["kind"], "shake")
+        self.assertEqual(sh["payload"], {"intensity": 0.75, "duration": 0.4})
+
+        ev = cmc.parse_timeline_marker("EVENT:hit_stop|power=12|crit=true|tag=slash", 16, 1, 30.0)
+        self.assertEqual(ev["kind"], "signal")
+        self.assertEqual(ev["name"], "hit_stop")
+        self.assertEqual(ev["payload"], {"power": 12, "crit": True, "tag": "slash"})
+
+        sig = cmc.parse_timeline_marker("SIGNAL:door_open", 16, 1, 30.0)
+        self.assertEqual(sig["kind"], "signal")
+        self.assertEqual(sig["name"], "door_open")
+
+        plain = cmc.parse_timeline_marker("Beat 1", 16, 1, 30.0)
+        self.assertEqual(plain["kind"], "marker")
+        self.assertEqual(plain["name"], "Beat 1")
+
+    def test_register_blend_cutscene_idempotent_and_report_and_watch_once(self):
+        import generate_report
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = os.path.join(tmp, "CutsceneData")
+            staging_dir = os.path.join(data_dir, "_staging")
+            os.makedirs(os.path.join(staging_dir, "My_Shot"), exist_ok=True)
+            os.makedirs(os.path.join(tmp, "Cutscenes", "Scenes"), exist_ok=True)
+            blend_p = os.path.join(data_dir, "My-Shot.blend")
+            with open(blend_p, "wb") as bf:
+                bf.write(b"fake-blend")
+            mf_p = os.path.join(tmp, "manifests.json")
+            cat_p = os.path.join(tmp, "CutsceneCatalog.gd")
+            with open(mf_p, "w", encoding="utf-8") as f:
+                json.dump({}, f)
+            with open(cat_p, "w", encoding="utf-8") as f:
+                f.write('const _ENTRIES: Array[Dictionary] = [\n]\n')
+
+            rep = {"fps": 24, "frame_start": 1, "frame_end": 48, "world_bg_color": [0.1, 0.2, 0.3], "ambient_energy": 0.5}
+            cid1 = b2g.register_blend_cutscene(blend_p, rep, mf_p, cat_p, data_dir)
+            cid2 = b2g.register_blend_cutscene(blend_p, rep, mf_p, cat_p, data_dir)
+            self.assertEqual(cid1, "My_Shot")
+            self.assertEqual(cid2, "My_Shot")
+            with open(mf_p, "r", encoding="utf-8") as mf_rf:
+                mfs = json.load(mf_rf)
+            self.assertIn("My_Shot", mfs)
+            self.assertEqual(mfs["My_Shot"]["blend"], "My-Shot.blend")
+            self.assertEqual(mfs["My_Shot"]["frame_end"], 48)
+            with open(cat_p, "r", encoding="utf-8") as cat_rf:
+                cat_txt = cat_rf.read()
+            self.assertEqual(cat_txt.count('"id": "My_Shot"'), 1)
+
+            with open(os.path.join(tmp, "Cutscenes", "Scenes", "My_Shot.tscn"), "w", encoding="utf-8") as sf:
+                sf.write("[gd_scene format=3]\n")
+            with open(os.path.join(staging_dir, "My_Shot", "timeline_My_Shot.json"), "w", encoding="utf-8") as tf:
+                json.dump({
+                    "duration": 2.0,
+                    "fps": 24.0,
+                    "cameras": {"cameras": {"Cam": {}}, "cuts": [{"time": 0.0, "camera": "Cam"}]},
+                    "actors": {},
+                    "auto_actors": [{"name": "SampleActor_Rig"}],
+                    "events": [{"time": 0.5, "kind": "subtitle", "name": "subtitle", "payload": {"speaker": "Guide", "text": "Hi", "duration": 1.0}}],
+                }, tf)
+            out_html = os.path.join(staging_dir, "report.html")
+            generate_report.generate_html_report(["My_Shot"], tmp, staging_dir, mfs, out_html)
+            with open(out_html, "r", encoding="utf-8") as hf:
+                html_txt = hf.read()
+            self.assertIn("My_Shot", html_txt)
+            self.assertIn("SampleActor_Rig", html_txt)
+            self.assertIn("Guide: Hi", html_txt)
+
+            orig_load, orig_data, orig_stage = b2g.load_manifests, b2g.DATA_DIR, b2g.STAGING_ROOT
+            try:
+                b2g.load_manifests = lambda: mfs
+                b2g.DATA_DIR = data_dir
+                b2g.STAGING_ROOT = staging_dir
+                b2g.cmd_watch(["My_Shot"], interval=0.1, once=True)
+            finally:
+                b2g.load_manifests, b2g.DATA_DIR, b2g.STAGING_ROOT = orig_load, orig_data, orig_stage
+
 
 @unittest.skipUnless(_IS_KIT_REPO, "Toolkit repository-only tests")
 class TestToolkitGeneralizationAndHygiene(unittest.TestCase):
@@ -542,6 +634,40 @@ class TestToolkitGeneralizationAndHygiene(unittest.TestCase):
         for fname in ("extract_mp4_refs.py", "bake_cutscene_skies.py"):
             txt = (pathlib.Path(_REPO_ROOT) / "pipeline" / fname).read_text(encoding="utf-8")
             self.assertNotIn("seq.sequences.new_movie", txt, f"Legacy VSE API in {fname}")
+
+    def test_toon_vector4_and_compat_linear_shadow_math(self):
+        shading_txt = (pathlib.Path(_REPO_ROOT) / "runtime" / "CutsceneShading.gd").read_text(encoding="utf-8")
+        self.assertIn('set_shader_parameter(&"shadow_color", Vector4(', shading_txt)
+        self.assertIn('set_shader_parameter(&"rim_color", Vector4(', shading_txt)
+
+        toon_txt = (pathlib.Path(_REPO_ROOT) / "shaders" / "cutscene_toon.gdshader").read_text(encoding="utf-8")
+        compat_part = toon_txt.split("RENDERER_COMPATIBILITY", 1)[1].split("#else", 1)[0]
+        self.assertIn("v_shadow_mult = clamp(target_shadow_lin / max(col_lin,", compat_part)
+        self.assertNotIn("target_shadow / max(col,", compat_part)
+
+    def test_fade_empty_parent_and_cam_parent_world_space(self):
+        exp_txt = (pathlib.Path(_REPO_ROOT) / "pipeline" / "export_cutscene.py").read_text(encoding="utf-8")
+        self.assertIn('not (o.parent and o.parent.type == "EMPTY") and any(s.material and s.material.name in fade_mat_names', exp_txt)
+
+        comp_txt = (pathlib.Path(_REPO_ROOT) / "pipeline" / "cutscene_scene_compiler.gd").read_text(encoding="utf-8")
+        cam_block = comp_txt.split("elif prop_cam_parents.has(", 1)[1].split("var final_node", 1)[0]
+        self.assertIn("target_parent = ctx.props_dir_node", cam_block)
+        self.assertNotIn("target_parent = ctx.cam_nodes", cam_block)
+
+    def test_baked_shaders_no_scroll_and_uniforms(self):
+        root = pathlib.Path(_REPO_ROOT)
+        planet_txt = (root / "shaders" / "cutscene_planet_blender.gdshader").read_text(encoding="utf-8")
+        self.assertNotIn("cutscene_time * 0.002", planet_txt)
+        cloud_txt = (root / "shaders" / "cutscene_cloud_shader.gdshader").read_text(encoding="utf-8")
+        self.assertNotIn("cutscene_time * 0.004", cloud_txt)
+        portal_txt = (root / "shaders" / "cutscene_portal_blender.gdshader").read_text(encoding="utf-8")
+        self.assertNotIn("UV.x + cutscene_time * sp", portal_txt)
+        self.assertIn("uniform float emission_boost", portal_txt)
+        space_txt = (root / "shaders" / "cutscene_space_blender.gdshader").read_text(encoding="utf-8")
+        self.assertIn("uniform vec3 ambient_lift", space_txt)
+        mc_txt = (root / "pipeline" / "cutscene_material_compiler.gd").read_text(encoding="utf-8")
+        self.assertIn("ambient_lift", mc_txt)
+        self.assertIn("emission_boost", mc_txt)
 
 
 if __name__ == "__main__":

@@ -91,13 +91,15 @@ static func make_toon_material(
 			unsh = 1.0
 
 	var curve := resolve_rim_curve(rim_str, rim_ior)
-	sm.set_shader_parameter(&"shadow_color", sh_col)
+	# shadow_color and rim_color are linear vec4 uniforms (no source_color hint); pass Vector4
+	# explicitly so Godot 4 serializes/applies exact Blender linear values instead of dropping them.
+	sm.set_shader_parameter(&"shadow_color", Vector4(sh_col.r, sh_col.g, sh_col.b, sh_col.a))
 	sm.set_shader_parameter(&"shadow_mix", sh_mix)
 	sm.set_shader_parameter(&"shadow_threshold", sh_thr)
 	sm.set_shader_parameter(&"shadow_smoothness", 0.015)
 	sm.set_shader_parameter(&"unshaded_mix", unsh)
 	sm.set_shader_parameter(&"rim_strength", float(curve["strength"]))
-	sm.set_shader_parameter(&"rim_color", rim_col)
+	sm.set_shader_parameter(&"rim_color", Vector4(rim_col.r, rim_col.g, rim_col.b, rim_col.a))
 	sm.set_shader_parameter(&"rim_power", float(curve["power"]))
 	sm.set_shader_parameter(&"rim_threshold", float(curve["threshold"]))
 	return sm

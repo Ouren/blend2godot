@@ -40,6 +40,7 @@ from cutscene_math_contract import (  # noqa: E402
     mat_to_godot_bone_child,
     mat_to_godot_cam,
     mat_to_godot_obj,
+    parse_timeline_marker,
     validate_timeline_payload,
 )
 from pipeline_config import (  # noqa: E402
@@ -1185,6 +1186,37 @@ def inspect_blend(target_arg: str) -> dict:
         })
 
     cams = [o.name for o in scene.objects if o.type == "CAMERA"]
+    unmapped_autos = []
+    for o in scene.objects:
+        if o.type != "ARMATURE" or o.name in actor_cfg_map:
+            continue
+        kids = [
+            c for c in scene.objects
+            if c.type == "MESH" and (
+                c.parent == o or any(m.type == "ARMATURE" and m.object == o for m in c.modifiers)
+            )
+        ]
+        if kids:
+            unmapped_autos.append({"name": o.name, "mesh_count": len(kids)})
+
+    world_bg = [0.16, 0.20, 0.28]
+    ambient_energy = 0.45
+    if scene.world and scene.world.use_nodes and scene.world.node_tree:
+        bg_node = next((n for n in scene.world.node_tree.nodes if n.type == "BACKGROUND"), None)
+        if bg_node is not None:
+            try:
+                world_bg = [round(float(c), 4) for c in bg_node.inputs[0].default_value[:3]]
+                ambient_energy = round(max(0.05, float(bg_node.inputs[1].default_value)), 4)
+            except Exception:
+                pass
+
+    events_count = 0
+    for m in scene.timeline_markers:
+        if frame_start <= m.frame <= frame_end:
+            up = m.name.strip().upper()
+            if m.camera is None or up.startswith(("EVENT:", "SIGNAL:", "SUBTITLE:", "SHAKE:")):
+                events_count += 1
+
     report = {
         "blend_file": bpy.data.filepath,
         "cutscene_id": target_arg if target_arg in manifests else os.path.splitext(os.path.basename(bpy.data.filepath))[0],
@@ -1192,6 +1224,10 @@ def inspect_blend(target_arg: str) -> dict:
         "frame_end": frame_end,
         "fps": fps,
         "duration": round((frame_end - frame_start + 1) / fps, 4),
+        "world_bg_color": world_bg,
+        "ambient_energy": ambient_energy,
+        "events_count": events_count,
+        "auto_actors": unmapped_autos,
         "armatures": armatures,
         "cameras": cams,
         "materials_count": sum(1 for m in bpy.data.materials if m.users > 0),
@@ -1692,9 +1728,78 @@ def export_cutscene(cutscene_id: str):
     scene.frame_start = frame_start
     scene.frame_end = frame_end
 
-    # 7. Export props_vfx_<cutscene>.glb (excluding actors, temp anim rigs, fades, geonodes; keeping non-fade camera VFX)
+    props_img_fmt = str(
+        rules.get("props_export_image_format")
+        or ("AUTO" if str(rules.get("default_material_mode", "pbr")).lower() == "pbr" else "NONE")
+    )
+
+    # 6b. Self-contained skinned Auto-Actors (rigged armatures not configured in manifests.actors)
+    auto_actors = []
+    auto_actor_names = set()
+    configured_actor_names = {o.name for o in actor_objs}
+    temp_anim_name_set = {o.name for o in temp_anim_objs}
+    for arm in list(bpy.context.view_layer.objects):
+        if arm.type != "ARMATURE" or arm.name in configured_actor_names or arm.name in temp_anim_name_set:
+            continue
+        if is_obj_excluded_by_collections(arm, active_colls, excluded_colls, unhide_set):
+            continue
+        if arm.hide_render and not any(c.name in unhide_set for c in arm.users_collection):
+            continue
+        child_meshes = [
+            c for c in bpy.context.view_layer.objects
+            if c.type == "MESH"
+            and c.name not in original_actor_meshes
+            and (c.parent == arm or any(m.type == "ARMATURE" and m.object == arm for m in c.modifiers))
+            and not is_obj_excluded_by_collections(c, active_colls, excluded_colls, unhide_set)
+            and (not c.hide_render or any(col.name in unhide_set for col in c.users_collection))
+        ]
+        if not child_meshes:
+            continue
+        clean_arm = clean_name(arm.name)
+        auto_actor_names.add(arm.name)
+        name_map[arm.name] = clean_arm
+        for cm in child_meshes:
+            original_actor_meshes.add(cm.name)
+            name_map[cm.name] = clean_name(cm.name)
+
+        bpy.ops.object.select_all(action="DESELECT")
+        for obj in [arm] + child_meshes:
+            obj.hide_select = False
+            obj.hide_viewport = False
+            obj.hide_set(False)
+            obj.select_set(True)
+        bpy.context.view_layer.objects.active = arm
+
+        auto_glb_name = f"auto_actor_{clean_arm}.glb"
+        auto_glb_path = os.path.join(out_dir, auto_glb_name)
+        bpy.ops.export_scene.gltf(
+            filepath=auto_glb_path,
+            export_format="GLB",
+            use_selection=True,
+            export_yup=True,
+            export_apply=False,
+            export_animations=True,
+            export_animation_mode="SCENE",
+            export_frame_range=True,
+            export_force_sampling=True,
+            export_skins=True,
+            export_morph=True,
+            export_materials="EXPORT",
+            export_image_format=props_img_fmt,
+            export_lights=False,
+            export_cameras=False,
+        )
+        auto_actors.append({
+            "name": clean_arm,
+            "raw_name": arm.name,
+            "glb": auto_glb_path,
+            "frame_start": frame_start,
+            "fps": fps,
+        })
+
+    # 7. Export props_vfx_<cutscene>.glb (excluding actors, auto-actors, temp anim rigs, fades, geonodes; keeping non-fade camera VFX)
     gn_parent_set = {g["parent"] for g in geonodes}
-    skip_names = set(original_actor_meshes) | {o.name for o in actor_objs} | {o.name for o in temp_anim_objs} | fade_set | gn_parent_set
+    skip_names = set(original_actor_meshes) | {o.name for o in actor_objs} | auto_actor_names | {o.name for o in temp_anim_objs} | fade_set | gn_parent_set
     bpy.ops.object.select_all(action="DESELECT")
     prop_sel = []
     mat_user_counts = {}
@@ -1704,7 +1809,7 @@ def export_cutscene(cutscene_id: str):
             continue
         if any(m.type == "NODES" for m in o.modifiers):
             continue
-        if o.type == "MESH" and o.data and any(s.material and s.material.name in fade_mat_names for s in o.material_slots):
+        if o.type == "MESH" and o.data and not (o.parent and o.parent.type == "EMPTY") and any(s.material and s.material.name in fade_mat_names for s in o.material_slots):
             continue
         if o.parent and o.parent.type == "CAMERA" and o.data and any(s.material and any(fp in s.material.name for fp in fog_patterns) for s in o.material_slots):
             continue
@@ -1730,10 +1835,6 @@ def export_cutscene(cutscene_id: str):
     if prop_sel:
         bpy.context.view_layer.objects.active = prop_sel[0]
     props_glb_path = os.path.join(out_dir, f"props_vfx_{cutscene_id}.glb")
-    props_img_fmt = str(
-        rules.get("props_export_image_format")
-        or ("AUTO" if str(rules.get("default_material_mode", "pbr")).lower() == "pbr" else "NONE")
-    )
     bpy.ops.export_scene.gltf(
         filepath=props_glb_path,
         export_format="GLB",
@@ -1766,6 +1867,18 @@ def export_cutscene(cutscene_id: str):
 
     final_cuts = sampled.get("camera_cuts") or cuts
 
+    events = []
+    event_prefixes = ("EVENT:", "SIGNAL:", "SUBTITLE:", "SHAKE:")
+    for m in scene.timeline_markers:
+        if m.frame < frame_start or m.frame > frame_end:
+            continue
+        m_name = m.name.strip()
+        if not m_name:
+            continue
+        if m.camera is None or m_name.upper().startswith(event_prefixes):
+            events.append(parse_timeline_marker(m_name, m.frame, frame_start, fps))
+    events.sort(key=lambda e: (e["time"], e["name"]))
+
     timeline = {
         "cutscene_id": cutscene_id,
         "duration": round((frame_end - frame_start + 1) / fps, 4),
@@ -1780,6 +1893,7 @@ def export_cutscene(cutscene_id: str):
         "has_rain": bool(mf.get("has_rain", False)),
         "anim_libs": anim_libs,
         "actors": actor_meta,
+        "auto_actors": auto_actors,
         "actor_clip_tracks": actor_clip_tracks,
         "actor_root_tracks": sampled["actor_root_tracks"],
         "name_map": name_map,
@@ -1796,6 +1910,7 @@ def export_cutscene(cutscene_id: str):
         "crowd_animated": sampled["crowd_animated"],
         "materials": mats_data,
         "audio_cues": vse_cues,
+        "events": events,
         "fade_objects": list(fade_set),
     }
     validate_timeline_payload(timeline)
@@ -1808,10 +1923,10 @@ def export_cutscene(cutscene_id: str):
         for k, v in anim_libs.items()
     ) or "repo_only"
     print(
-        f"EXPORTED {cutscene_id}: anim_libs=[{anim_sizes}] "
+        f"EXPORTED {cutscene_id}: anim_libs=[{anim_sizes}] auto_actors={len(auto_actors)} "
         f"props_glb={os.path.getsize(props_glb_path)//1024}KB "
         f"cams={len(cam_objs)} cuts={len(final_cuts)} props={len(prop_sel)} "
-        f"geonodes={len(geonodes)} crowd_anim={len(crowd_anim_objs)} sfx={len(vse_cues)}"
+        f"geonodes={len(geonodes)} crowd_anim={len(crowd_anim_objs)} sfx={len(vse_cues)} events={len(events)}"
     )
 
 

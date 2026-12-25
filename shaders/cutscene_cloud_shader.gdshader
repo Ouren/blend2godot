@@ -25,7 +25,7 @@ uniform float use_baked_tex : hint_range(0.0, 1.0) = 0.0;
 
 void fragment() {
 	if (use_baked_tex > 0.5) {
-		vec4 c_b = texture(baked_tex, UV + vec2(cutscene_time * 0.004, 0.0));
+		vec4 c_b = texture(baked_tex, UV);
 		ALBEDO = c_b.rgb;
 		ALPHA = clamp(c_b.a * opacity, 0.0, 1.0);
 	} else {

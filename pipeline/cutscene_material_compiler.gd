@@ -557,6 +557,9 @@ func _build_exact_rule_material(
 		if not sp_baked.is_empty() and ResourceLoader.exists(sp_baked):
 			s_sp.set_shader_parameter(&"space_tex", load(sp_baked))
 			s_sp.set_shader_parameter(&"use_baked_tex", 1.0)
+		if r.has("ambient_lift"):
+			var al: Array = r["ambient_lift"]
+			s_sp.set_shader_parameter(&"ambient_lift", Vector3(float(al[0]), float(al[1]), float(al[2])))
 		return s_sp
 	if kind == "planet_blender":
 		var s_pl := ShaderMaterial.new()
@@ -572,6 +575,7 @@ func _build_exact_rule_material(
 		s_pt.set_shader_parameter(&"portal_layer", int(r.get("portal_layer", 0)))
 		s_pt.set_shader_parameter(&"noise_tex", noise_perlin)
 		s_pt.set_shader_parameter(&"opacity", float(r.get("opacity", 1.0)))
+		s_pt.set_shader_parameter(&"emission_boost", float(r.get("emission_boost", 1.0)))
 		var pt_tex := str(r.get("baked_texture", ""))
 		if not pt_tex.is_empty() and ResourceLoader.exists(pt_tex):
 			s_pt.set_shader_parameter(&"portal_tex", load(pt_tex))

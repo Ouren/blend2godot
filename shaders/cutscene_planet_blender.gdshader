@@ -70,7 +70,7 @@ void vertex() {
 
 void fragment() {
 	if (use_baked_tex > 0.5) {
-		vec3 surf_tex = texture(planet_tex, UV + vec2(cutscene_time * 0.002, 0.0)).rgb;
+		vec3 surf_tex = texture(planet_tex, UV).rgb;
 		float ndv_b = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
 		float lw_b = pow(1.0 - ndv_b, 1.8);
 		float rim_b = smoothstep(0.186, 0.295, lw_b);

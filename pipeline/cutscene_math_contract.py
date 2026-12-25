@@ -435,6 +435,90 @@ def dedup_scalar_track(samples: list, eps: float = 1e-4) -> list:
     return [samples[i] for i in range(n) if keep[i]]
 
 
+def parse_timeline_marker(name: str, frame: int, frame_start: int, fps: float) -> dict:
+    """Parse a Blender timeline marker into a normalized Cutscene Event dict."""
+    raw = str(name or "").strip()
+    t = round(max(0.0, (float(frame) - float(frame_start)) / max(float(fps), 1.0)), 4)
+    if not raw:
+        return {"time": t, "name": "", "kind": "marker", "payload": {}}
+
+    upper = raw.upper()
+    if upper.startswith("SUBTITLE:"):
+        body = raw[len("SUBTITLE:"):].strip()
+        parts = [p.strip() for p in body.split("|")]
+        speaker = ""
+        text = ""
+        dur = 2.5
+        if len(parts) >= 3:
+            speaker = parts[0]
+            text = parts[1]
+            try:
+                dur = max(0.1, float(parts[2].rstrip("sS").strip()))
+            except ValueError:
+                dur = 2.5
+        elif len(parts) == 2:
+            try:
+                dur = max(0.1, float(parts[1].rstrip("sS").strip()))
+                text = parts[0]
+            except ValueError:
+                speaker = parts[0]
+                text = parts[1]
+        elif len(parts) == 1:
+            text = parts[0]
+        return {
+            "time": t,
+            "name": "subtitle",
+            "kind": "subtitle",
+            "payload": {"speaker": speaker, "text": text, "duration": round(dur, 4)},
+        }
+
+    if upper.startswith("SHAKE:"):
+        body = raw[len("SHAKE:"):].strip()
+        parts = [p.strip() for p in body.split("|") if p.strip()]
+        intensity = 1.0
+        dur = 0.45
+        if len(parts) >= 1:
+            try:
+                intensity = min(5.0, max(0.0, float(parts[0])))
+            except ValueError:
+                intensity = 1.0
+        if len(parts) >= 2:
+            try:
+                dur = min(10.0, max(0.05, float(parts[1].rstrip("sS").strip())))
+            except ValueError:
+                dur = 0.45
+        return {
+            "time": t,
+            "name": "shake",
+            "kind": "shake",
+            "payload": {"intensity": round(intensity, 4), "duration": round(dur, 4)},
+        }
+
+    for pfx in ("EVENT:", "SIGNAL:"):
+        if upper.startswith(pfx):
+            body = raw[len(pfx):].strip()
+            parts = [p.strip() for p in body.split("|") if p.strip()]
+            ev_name = parts[0] if parts else "event"
+            payload = {}
+            for tok in parts[1:]:
+                if "=" in tok:
+                    k, v = tok.split("=", 1)
+                    k = k.strip()
+                    v = v.strip()
+                    try:
+                        payload[k] = float(v) if "." in v or "e" in v.lower() else int(v)
+                    except ValueError:
+                        if v.lower() in ("true", "false"):
+                            payload[k] = (v.lower() == "true")
+                        else:
+                            payload[k] = v
+                else:
+                    payload["arg"] = tok
+            return {"time": t, "name": ev_name, "kind": "signal", "payload": payload}
+
+    return {"time": t, "name": raw, "kind": "marker", "payload": {}}
+
+
 def _check_finite_nested(val, path: str) -> None:
     if isinstance(val, bool):
         return

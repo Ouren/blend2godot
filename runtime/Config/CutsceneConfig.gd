@@ -9,6 +9,7 @@ const _RES_MATERIAL_SWAP = preload("res://Cutscenes/Runtime/Config/CutsceneMater
 const _RES_PROP_OVERRIDE = preload("res://Cutscenes/Runtime/Config/CutscenePropOverride.gd")
 const _RES_BONE_ATTACHMENT = preload("res://Cutscenes/Runtime/Config/CutsceneBoneAttachment.gd")
 const _RES_CROWD_TRACK = preload("res://Cutscenes/Runtime/Config/CutsceneCrowdTrack.gd")
+const _RES_EVENT = preload("res://Cutscenes/Runtime/Config/CutsceneEvent.gd")
 
 @export var audio_cues: Array[CutsceneAudioCue] = []
 @export var actor_configs: Array[CutsceneActorConfig] = []
@@ -17,3 +18,4 @@ const _RES_CROWD_TRACK = preload("res://Cutscenes/Runtime/Config/CutsceneCrowdTr
 @export var prop_material_overrides: Array[CutscenePropOverride] = []
 @export var bone_attachments: Array[CutsceneBoneAttachment] = []
 @export var crowd_tracks: Array[CutsceneCrowdTrack] = []
+@export var events: Array[CutsceneEvent] = []

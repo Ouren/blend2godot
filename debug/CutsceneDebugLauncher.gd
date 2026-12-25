@@ -16,6 +16,7 @@ var _active_ctrl: CutsceneController = null
 var _active_name: String = ""
 var _scrubbing: bool = false
 var _entries: Array[Dictionary] = []
+var _last_event_text: String = ""
 
 
 func _ready() -> void:
@@ -83,9 +84,16 @@ func _launch_cutscene_entry(label_name: String, path: String) -> bool:
 func _setup_slider(ctrl: CutsceneController) -> void:
 	if ctrl == null:
 		return
+	_last_event_text = ""
+	if not ctrl.cutscene_event.is_connected(_on_cutscene_event):
+		ctrl.cutscene_event.connect(_on_cutscene_event)
 	scrub_slider.max_value = maxf(ctrl.get_duration(), 0.1)
 	scrub_slider.value = 0.0
 	play_pause_btn.text = "Pause"
+
+
+func _on_cutscene_event(event_name: String, _payload: Dictionary) -> void:
+	_last_event_text = event_name
 
 
 func stop_current() -> void:
@@ -98,6 +106,7 @@ func stop_current() -> void:
 			ch.queue_free()
 	_active_ctrl = null
 	_active_name = ""
+	_last_event_text = ""
 
 
 func toggle_play_pause() -> void:
@@ -116,6 +125,7 @@ func restart_active() -> void:
 		vp.gui_release_focus()
 	if _active_ctrl == null:
 		return
+	_last_event_text = ""
 	_active_ctrl.restart()
 	play_pause_btn.text = "Pause"
 
@@ -211,7 +221,8 @@ func _process(_delta: float) -> void:
 		var cam_name := str(st["active_camera"])
 		if cam_name.is_empty():
 			cam_name = "None"
-		stats_label.text = "%s\n%.2fs / %.2fs (f%d)\nCam: %s\n%d FPS | %d draws" % [
+		var ev_suffix := ("\nEvent: %s" % _last_event_text) if not _last_event_text.is_empty() else ""
+		stats_label.text = "%s\n%.2fs / %.2fs (f%d)\nCam: %s\n%d FPS | %d draws%s" % [
 			_active_name,
 			ct,
 			float(st["duration"]),
@@ -219,6 +230,7 @@ func _process(_delta: float) -> void:
 			cam_name,
 			fps,
 			draws,
+			ev_suffix,
 		]
 	else:
 		stats_label.text = "Idle\n%d FPS | %d draws" % [fps, draws]

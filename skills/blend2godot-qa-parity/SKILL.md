@@ -15,6 +15,7 @@ Measure visual fidelity and uncapped frame time directly against ground-truth MP
 1. **Generate titled QA contact sheets**:
    - Run `python Tools/CutscenePipeline/blend2godot.py build --all --qa` (or `convert --all --qa` after `.blend` or exporter changes).
    - `extract_mp4_refs.py` extracts 1280×720 RGB frames (`fit_method='FIT'`, `Standard` view transform); `capture_cutscene_qa.gd` seeks deterministically in Godot OpenGL3 Compatibility; `diff_cutscene_qa.py` emits 16-row `MP4 | Godot | 1.5x Abs Diff` sheets with `EdgeIoU` and `MAE`.
+   - Optionally generate `python Tools/CutscenePipeline/blend2godot.py report --all` for a self-contained HTML summary (budgets, timeline marker bar, missing external textures, and Before/After wipe).
    - Visually inspect every generated `*_contact_sheet.png`. Criterion: every row renders cleanly with `0` blank/corrupt frames and no unplanned color, pose, or eye/face artifacts.
 
 2. **Triage `Abs Diff` by root cause**:

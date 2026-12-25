@@ -726,8 +726,28 @@ def sample_timeline_single_pass(
     aspect = res_x / float(res_y)
     depsgraph = bpy.context.evaluated_depsgraph_get()
 
-    cam_tracks = {
-        c.name: {
+    def _extract_cam_dof(cam_obj):
+        dof = getattr(cam_obj.data, "dof", None)
+        if dof is None or not getattr(dof, "use_dof", False):
+            return None
+        focus_obj = getattr(dof, "focus_object", None)
+        if focus_obj is not None:
+            try:
+                dist = (cam_obj.matrix_world.translation - focus_obj.matrix_world.translation).length
+            except Exception:
+                dist = float(getattr(dof, "focus_distance", 10.0))
+        else:
+            dist = float(getattr(dof, "focus_distance", 10.0))
+        fstop = float(getattr(dof, "aperture_fstop", 2.8))
+        return {
+            "enabled": True,
+            "focus_distance": round(max(dist, 0.1), 4),
+            "fstop": round(max(fstop, 0.1), 3),
+        }
+
+    cam_tracks = {}
+    for c in cam_objs:
+        entry = {
             "times": [], "pos": [], "rot": [], "fov": [],
             "near": float(c.data.clip_start),
             "far": max(float(c.data.clip_end), 5000.0),
@@ -736,8 +756,10 @@ def sample_timeline_single_pass(
             "sensor_fit": str(c.data.sensor_fit),
             "aspect": round(aspect, 6),
         }
-        for c in cam_objs
-    }
+        dof_info = _extract_cam_dof(c)
+        if dof_info is not None:
+            entry["dof"] = dof_info
+        cam_tracks[c.name] = entry
     cam_prev_q = {}
     active_cam_cuts = []
 
@@ -1149,6 +1171,20 @@ def derive_material_swaps(actor_meshes_by_actor: dict, vis_tracks: dict, rules: 
     return swaps
 
 
+def _collect_missing_textures() -> list:
+    missing = []
+    for img in bpy.data.images:
+        if img.users <= 0 or img.source != "FILE" or img.packed_file is not None:
+            continue
+        raw_fp = img.filepath or ""
+        if not raw_fp:
+            continue
+        abs_fp = bpy.path.abspath(raw_fp)
+        if not os.path.exists(abs_fp):
+            missing.append({"name": img.name, "filepath": raw_fp})
+    return missing
+
+
 def inspect_blend(target_arg: str) -> dict:
     with open(MANIFEST_PATH, "r", encoding="utf-8") as f:
         manifests = json.load(f)
@@ -1231,6 +1267,7 @@ def inspect_blend(target_arg: str) -> dict:
         "armatures": armatures,
         "cameras": cams,
         "materials_count": sum(1 for m in bpy.data.materials if m.users > 0),
+        "missing_textures": _collect_missing_textures(),
     }
     print("INSPECT_JSON_START")
     print(json.dumps(report, indent=2))
@@ -1912,6 +1949,7 @@ def export_cutscene(cutscene_id: str):
         "audio_cues": vse_cues,
         "events": events,
         "fade_objects": list(fade_set),
+        "missing_textures": _collect_missing_textures(),
     }
     validate_timeline_payload(timeline)
     tl_path = os.path.join(out_dir, f"timeline_{cutscene_id}.json")

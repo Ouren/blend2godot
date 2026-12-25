@@ -1,0 +1,14 @@
+schema_version = "1.0.0"
+
+id = "blend2godot_bridge"
+version = "2.5.0"
+name = "blend2godot Bridge"
+tagline = "Timeline markers, scene preflight, and one-click Godot cutscene export"
+maintainer = "Ouren"
+type = "add-on"
+
+blender_version_min = "4.3.0"
+license = ["SPDX:MIT"]
+
+[permissions]
+files = "Save .blend files and invoke the Godot project CLI exporter"

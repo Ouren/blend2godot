@@ -350,6 +350,20 @@ class TestCutsceneMathContract(unittest.TestCase):
         self.assertEqual(sig["kind"], "signal")
         self.assertEqual(sig["name"], "door_open")
 
+        sh_s = cmc.parse_timeline_marker("SHAKE: 0.4 | 0.6s", 16, 1, 30.0)
+        self.assertEqual(sh_s["kind"], "shake")
+        self.assertAlmostEqual(sh_s["payload"]["intensity"], 0.4, places=3)
+        self.assertAlmostEqual(sh_s["payload"]["duration"], 0.6, places=3)
+
+        sh_def = cmc.parse_timeline_marker("SHAKE: 99", 16, 1, 30.0)
+        self.assertAlmostEqual(sh_def["payload"]["intensity"], 5.0, places=3)
+        self.assertAlmostEqual(sh_def["payload"]["duration"], 0.45, places=3)
+
+        sub_s = cmc.parse_timeline_marker("SUBTITLE: Hero | Ready | 2s", 1, 1, 30.0)
+        self.assertEqual(sub_s["payload"]["speaker"], "Hero")
+        self.assertEqual(sub_s["payload"]["text"], "Ready")
+        self.assertAlmostEqual(sub_s["payload"]["duration"], 2.0, places=3)
+
         plain = cmc.parse_timeline_marker("Beat 1", 16, 1, 30.0)
         self.assertEqual(plain["kind"], "marker")
         self.assertEqual(plain["name"], "Beat 1")
@@ -512,6 +526,8 @@ class TestToolkitGeneralizationAndHygiene(unittest.TestCase):
             self.assertTrue(mr_path.is_file())
             self.assertTrue(cat_path.is_file())
             self.assertTrue((target / "Cutscenes" / "Scenes").is_dir())
+            self.assertTrue((target / "addons" / "blend2godot" / "plugin.cfg").is_file())
+            self.assertTrue((target / "addons" / "blend2godot" / "cutscene_dock.gd").is_file())
 
             mf_path.write_text('{"Custom": {}}', encoding="utf-8")
             mr_path.write_text('{"custom_rule": true}', encoding="utf-8")
@@ -588,7 +604,7 @@ class TestToolkitGeneralizationAndHygiene(unittest.TestCase):
             "Eniroment_Sky",
             r"C:\Users\wolf",
         )
-        exts = {".py", ".gd", ".gdshader", ".json", ".md", ".tscn", ".yml", ".yaml"}
+        exts = {".py", ".gd", ".gdshader", ".json", ".md", ".tscn", ".yml", ".yaml", ".cfg", ".toml"}
         leaks = []
         for f in pathlib.Path(_REPO_ROOT).rglob("*"):
             if not f.is_file() or f.suffix.lower() not in exts:
@@ -619,6 +635,11 @@ class TestToolkitGeneralizationAndHygiene(unittest.TestCase):
             res2 = kit_install.install_kit(target, upgrade=False, dry_run=False)
             self.assertEqual(cat_p.read_text(encoding="utf-8"), "# user catalog\n")
             self.assertEqual(res2["skipped"], 4)
+
+        with tempfile.TemporaryDirectory() as tmp2:
+            target2 = pathlib.Path(tmp2)
+            kit_install.install_kit(target2, upgrade=False, dry_run=False, with_addon=False)
+            self.assertFalse((target2 / "addons" / "blend2godot" / "plugin.cfg").exists())
 
     def test_no_hardcoded_bone_assert_or_plane011(self):
         exp_txt = (pathlib.Path(_REPO_ROOT) / "pipeline" / "export_cutscene.py").read_text(encoding="utf-8")
@@ -668,6 +689,37 @@ class TestToolkitGeneralizationAndHygiene(unittest.TestCase):
         mc_txt = (root / "pipeline" / "cutscene_material_compiler.gd").read_text(encoding="utf-8")
         self.assertIn("ambient_lift", mc_txt)
         self.assertIn("emission_boost", mc_txt)
+
+    def test_blender_bridge_addon_roundtrip_and_godot_addon_files(self):
+        root = pathlib.Path(_REPO_ROOT)
+        self.assertTrue((root / "blender_addon" / "blender_manifest.toml").is_file())
+        self.assertTrue((root / "addons" / "blend2godot" / "plugin.cfg").is_file())
+        self.assertTrue((root / "addons" / "blend2godot" / "plugin.gd").is_file())
+        self.assertTrue((root / "addons" / "blend2godot" / "cutscene_dock.gd").is_file())
+
+        addon_dir = str(root / "blender_addon")
+        if addon_dir not in sys.path:
+            sys.path.insert(0, addon_dir)
+        import blend2godot_bridge as bridge
+
+        m_sub = bridge.format_marker_name("subtitle", speaker="Hero", text="Ready", duration=2.0)
+        p_sub = cmc.parse_timeline_marker(m_sub, 1, 1, 30.0)
+        self.assertEqual(p_sub["kind"], "subtitle")
+        self.assertEqual(p_sub["payload"]["speaker"], "Hero")
+        self.assertEqual(p_sub["payload"]["text"], "Ready")
+        self.assertAlmostEqual(p_sub["payload"]["duration"], 2.0, places=2)
+
+        m_sh = bridge.format_marker_name("shake", intensity=0.4, duration=0.6)
+        p_sh = cmc.parse_timeline_marker(m_sh, 10, 1, 30.0)
+        self.assertEqual(p_sh["kind"], "shake")
+        self.assertAlmostEqual(p_sh["payload"]["intensity"], 0.4, places=2)
+        self.assertAlmostEqual(p_sh["payload"]["duration"], 0.6, places=2)
+
+        m_ev = bridge.format_marker_name("event", name="Impact", payload="power=3")
+        p_ev = cmc.parse_timeline_marker(m_ev, 20, 1, 30.0)
+        self.assertEqual(p_ev["kind"], "signal")
+        self.assertEqual(p_ev["name"], "Impact")
+        self.assertEqual(p_ev["payload"]["power"], 3)
 
 
 if __name__ == "__main__":

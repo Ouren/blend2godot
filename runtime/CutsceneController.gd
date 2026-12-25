@@ -3,6 +3,8 @@ extends Node3D
 
 signal cutscene_finished(was_skipped: bool)
 signal time_updated(current_time: float, duration: float)
+signal cutscene_event(event_name: String, payload: Dictionary)
+signal subtitle_changed(speaker: String, text: String, duration: float)
 
 const _CATALOG_SCRIPT = preload("res://Cutscenes/Runtime/CutsceneCatalog.gd")
 const _SHADING_SCRIPT = preload("res://Cutscenes/Runtime/CutsceneShading.gd")
@@ -15,6 +17,9 @@ const TARGET_FPS: float = 60.0
 @export var animation_name: StringName = &"cutscene"
 @export var autostart: bool = true
 @export var qa_mode: bool = false
+@export var camera_shake_enabled: bool = true
+@export var camera_shake_max_offset: float = 0.35
+@export var translate_subtitles: bool = false
 @export var config: CutsceneConfig = null
 
 @onready var anim_player: AnimationPlayer = get_node_or_null("AnimationPlayer") as AnimationPlayer
@@ -35,6 +40,9 @@ var _vfx_materials: Array[ShaderMaterial] = []
 var _audio_players: Array[AudioStreamPlayer] = []
 var _triggered_cues: Dictionary = {}
 var _stopped_cues: Dictionary = {}
+var _fired_events: Dictionary = {}
+var _active_subtitle_idx: int = -1
+var _last_shaken_camera: Camera3D = null
 var _actor_anim_players: Dictionary = {}
 var _actor_nodes: Dictionary = {}
 var _actor_cfg_by_name: Dictionary = {}
@@ -81,6 +89,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
+	_reset_camera_shake()
 	_cancel_prewarm(false)
 	_is_playing = false
 	_stop_all_audio()
@@ -105,6 +114,8 @@ func start_playback() -> void:
 	_current_time = 0.0
 	_triggered_cues.clear()
 	_stopped_cues.clear()
+	_fired_events.clear()
+	_active_subtitle_idx = -1
 	_stop_all_audio()
 
 	if prewarm_rig != null:
@@ -124,6 +135,7 @@ func resume_playback() -> void:
 	set_paused(false)
 	_apply_frame(_current_time)
 	_process_audio_cues(_current_time)
+	_process_events(_current_time)
 
 
 func set_paused(paused: bool) -> void:
@@ -160,6 +172,7 @@ func seek_deterministic(target_time: float) -> void:
 	_current_time = clampf(target_time, 0.0, duration)
 	if prewarm_rig != null:
 		prewarm_rig.visible = false
+	_sync_fired_events_for_seek(_current_time)
 	_apply_frame(_current_time)
 
 
@@ -177,6 +190,7 @@ func step_playback(delta: float) -> void:
 	if _current_time >= duration:
 		_current_time = duration
 		_apply_frame(_current_time)
+		_process_events(_current_time)
 		_is_playing = false
 		_stop_all_audio()
 		time_updated.emit(_current_time, duration)
@@ -185,6 +199,7 @@ func step_playback(delta: float) -> void:
 
 	_apply_frame(_current_time)
 	_process_audio_cues(_current_time)
+	_process_events(_current_time)
 	time_updated.emit(_current_time, duration)
 
 
@@ -352,6 +367,159 @@ func _begin_timeline() -> void:
 	_is_paused = false
 	_apply_frame(0.0)
 	_process_audio_cues(0.0)
+	_process_events(0.0)
+
+
+func get_active_subtitle(t: float = -1.0) -> Dictionary:
+	if config == null or config.events.is_empty():
+		return {}
+	var query_t := _current_time if t < 0.0 else t
+	var best: CutsceneEvent = null
+	for ev in config.events:
+		if ev == null or ev.kind != "subtitle":
+			continue
+		var dur := float(ev.payload.get("duration", 2.5))
+		if query_t >= ev.time - 0.0001 and query_t <= ev.time + dur + 0.0001:
+			if best == null or ev.time >= best.time:
+				best = ev
+	if best == null:
+		return {}
+	var sp := str(best.payload.get("speaker", ""))
+	var tx := str(best.payload.get("text", ""))
+	if translate_subtitles:
+		if not sp.is_empty():
+			sp = tr(sp)
+		if not tx.is_empty():
+			tx = tr(tx)
+	return {
+		"speaker": sp,
+		"text": tx,
+		"duration": float(best.payload.get("duration", 2.5)),
+	}
+
+
+func get_events() -> Array[CutsceneEvent]:
+	if config == null:
+		return []
+	return config.events.duplicate()
+
+
+func jump_to_event(event_name: String) -> bool:
+	if config == null or config.events.is_empty() or event_name.is_empty():
+		return false
+	for ev in config.events:
+		if ev == null:
+			continue
+		if ev.name == event_name or str(ev.payload.get("raw", "")) == event_name:
+			seek_deterministic(ev.time)
+			return true
+	return false
+
+
+func get_active_camera_shake(t: float = -1.0) -> Vector2:
+	if not camera_shake_enabled or config == null or config.events.is_empty():
+		return Vector2.ZERO
+	var query_t := _current_time if t < 0.0 else t
+	var ox := 0.0
+	var oy := 0.0
+	for i in config.events.size():
+		var ev := config.events[i]
+		if ev == null or ev.kind != "shake":
+			continue
+		var dur := maxf(float(ev.payload.get("duration", 0.45)), 0.05)
+		var elapsed := query_t - ev.time
+		if elapsed < 0.0 or elapsed > dur:
+			continue
+		var intensity := clampf(float(ev.payload.get("intensity", 1.0)), 0.0, 5.0)
+		var trauma := clampf(intensity * (1.0 - elapsed / dur), 0.0, 1.0)
+		var mag := trauma * trauma * camera_shake_max_offset
+		var seed_phase := float(i + 1) * 17.31
+		ox += sin(elapsed * 47.0 + seed_phase) * 0.65 * mag + cos(elapsed * 79.0 + seed_phase * 1.7) * 0.35 * mag
+		oy += cos(elapsed * 53.0 + seed_phase * 2.3) * 0.65 * mag + sin(elapsed * 83.0 + seed_phase * 0.9) * 0.35 * mag
+	return Vector2(
+		clampf(ox, -camera_shake_max_offset, camera_shake_max_offset),
+		clampf(oy, -camera_shake_max_offset, camera_shake_max_offset)
+	)
+
+
+func _reset_camera_shake() -> void:
+	if _last_shaken_camera != null and is_instance_valid(_last_shaken_camera):
+		_last_shaken_camera.h_offset = 0.0
+		_last_shaken_camera.v_offset = 0.0
+	_last_shaken_camera = null
+
+
+func _find_active_camera() -> Camera3D:
+	var vp := get_viewport()
+	if vp != null:
+		var vpc := vp.get_camera_3d()
+		if vpc != null:
+			return vpc
+	var cams_dir := get_node_or_null("Cameras")
+	if cams_dir != null:
+		for ch in cams_dir.get_children():
+			if ch is Camera3D and (ch as Camera3D).current:
+				return ch as Camera3D
+	return null
+
+
+func _apply_camera_shake(t: float) -> void:
+	if qa_mode or not camera_shake_enabled:
+		_reset_camera_shake()
+		return
+	var cam := _find_active_camera()
+	if _last_shaken_camera != null and is_instance_valid(_last_shaken_camera) and _last_shaken_camera != cam:
+		_last_shaken_camera.h_offset = 0.0
+		_last_shaken_camera.v_offset = 0.0
+		_last_shaken_camera = null
+	if cam == null:
+		return
+	var shake := get_active_camera_shake(t)
+	cam.h_offset = shake.x
+	cam.v_offset = shake.y
+	if shake.length_squared() > 0.0:
+		_last_shaken_camera = cam
+	else:
+		_last_shaken_camera = null
+
+
+func _sync_fired_events_for_seek(t: float) -> void:
+	_fired_events.clear()
+	_active_subtitle_idx = -1
+	if config == null:
+		return
+	for i in config.events.size():
+		var ev := config.events[i]
+		if ev != null and ev.time < t - 0.0001:
+			_fired_events[i] = true
+
+
+func _process_events(t: float) -> void:
+	if config == null or config.events.is_empty():
+		return
+	for i in config.events.size():
+		if _fired_events.has(i):
+			continue
+		var ev := config.events[i]
+		if ev == null:
+			continue
+		if ev.time <= t + 0.0001:
+			_fired_events[i] = true
+			cutscene_event.emit(ev.name, ev.payload.duplicate(true))
+			if ev.kind == "subtitle":
+				_active_subtitle_idx = i
+				var sp_ev := str(ev.payload.get("speaker", ""))
+				var tx_ev := str(ev.payload.get("text", ""))
+				if translate_subtitles:
+					if not sp_ev.is_empty():
+						sp_ev = tr(sp_ev)
+					if not tx_ev.is_empty():
+						tx_ev = tr(tx_ev)
+				subtitle_changed.emit(
+					sp_ev,
+					tx_ev,
+					float(ev.payload.get("duration", 2.5))
+				)
 
 
 func _apply_frame(t: float) -> void:
@@ -370,6 +538,7 @@ func _apply_frame(t: float) -> void:
 	_bone_rig.sync(t)
 	_apply_cutscene_time(t)
 	_sync_rain_to_active_camera()
+	_apply_camera_shake(t)
 
 
 func _is_actor_active_at(actor_name: String, t: float) -> bool:
@@ -670,6 +839,7 @@ func _apply_actor_configs() -> void:
 
 
 func cleanup_and_free() -> void:
+	_reset_camera_shake()
 	_cancel_prewarm(false)
 	_is_playing = false
 	_stop_all_audio()

@@ -11,11 +11,11 @@ Offline **Blender 4.3+ to Godot 4.6 (`GL Compatibility` / WebGL2)** cutscene con
 ## How It Works
 
 1. **Stage 1 — Blender Export (`export_cutscene.py`)**
-   Evaluates `.blend` timelines across Blender 4.3–5.1+ (legacy and slotted Actions), camera cuts/FOVs, lights, bone-parented props, material node parameters, Geometry Nodes instances, and VSE audio cues into staging JSON + `props_vfx_<CutsceneId>.glb`, plus 60 FPS anim-only `<CutsceneId>_<Rig>_Anim.glb` sidecars (reusing repository clips when matched).
+   Evaluates `.blend` timelines across Blender 4.3–5.1+ (legacy and slotted Actions), camera cuts/FOVs, lights, bone-parented props, material node parameters, Geometry Nodes instances, **timeline markers** (`SUBTITLE:`, `SHAKE:`, `EVENT:`/`SIGNAL:`), self-contained rigged **Auto-Actors**, and VSE audio cues into staging JSON + `.glb` sidecars.
 2. **Stage 2 — Godot Cutscene Scene Compiler (`cutscene_scene_compiler.gd` & `build_cutscene_scenes.gd`)**
-   `CutsceneSceneCompiler` compiles a single **Cutscene Timeline** with its exported props and rules into a validated, Web-budgeted **Cutscene Scene** (compressed `Animation` resources, typed `CutsceneConfig` `.res` configs, batched `MultiMesh` / billboard impostor crowds, and `.tscn` scenes under `res://Cutscenes/Scenes/`), returning a structured `CompileResult` consumed by both the thin `build_cutscene_scenes.gd` CLI adapter and synthetic headless tests.
+   `CutsceneSceneCompiler` compiles a single **Cutscene Timeline** with its exported props, **Auto-Actors** (skeleton + blendshapes), **Cutscene Events**, and rules into a validated, Web-budgeted **Cutscene Scene** (compressed `Animation` resources, typed `CutsceneConfig` `.res` configs, batched `MultiMesh` / billboard impostor crowds, and `.tscn` scenes under `res://Cutscenes/Scenes/`), returning a structured `CompileResult` consumed by both the thin `build_cutscene_scenes.gd` CLI adapter and synthetic headless tests.
 3. **Stage 3 — Sandboxed Runtime (`CutsceneController` & `CutsceneOverlay`)**
-   Drives deterministic 60 FPS playback, camera switching, `AnimationLibrary` clips, `CutsceneBoneRig` attachments, material swaps, shader `cutscene_time`, and audio cues without touching `res://Tools/` or reading `.json` files at runtime.
+   Drives deterministic 60 FPS playback, camera switching, analytical scrub-safe `SHAKE:` camera shake, camera Depth-of-Field (`CameraAttributesPractical`), optional cinematic letterboxing, `AnimationLibrary` clips, `CutsceneBoneRig` attachments, material swaps, shader `cutscene_time`, timed `cutscene_event` signals, built-in subtitles (`SubtitlePanel`, optional `translate_subtitles`), and audio cues without touching `res://Tools/` or reading `.json` files at runtime.
 
 ---
 
@@ -50,6 +50,7 @@ python install.py --target C:\Path\To\YourGodotProject --upgrade
 - `runtime/` -> `Cutscenes/Runtime/`
 - `debug/` -> `Cutscenes/Debug/`
 - `shaders/` -> `Cutscenes/Shaders/`
+- `addons/blend2godot/` -> `addons/blend2godot/` (skip with `--no-addon`)
 - Starter templates (`manifests.json`, `material_rules.json`, `pipeline.local.example.json`, `CutsceneCatalog.gd`) when absent, plus `Cutscenes/{Actors,Animations,Data,Props,Scenes,Textures}`.
 
 ### Local Paths & Web Export Exclusions
@@ -70,10 +71,11 @@ python install.py --target C:\Path\To\YourGodotProject --upgrade
    exclude_filter="Tools/*,*.mp4,*.blend,*.json,Cutscenes/Animations/*.glb"
    ```
 
-To generate a self-contained 1-second PBR sample `.blend` for Day-0 smoke testing:
+To generate a self-contained 1-second rigged PBR sample `.blend` (with a waving 2-bone Auto-Actor, animated shape key, subtitle, and event marker) and convert it in one command with zero config:
 
 ```powershell
 blender --background --factory-startup --python examples/generate_sample_blend.py -- C:\Path\To\YourGodotProject\CutsceneData\Intro_01.blend
+python Tools/CutscenePipeline/blend2godot.py convert CutsceneData\Intro_01.blend
 ```
 
 ---
@@ -108,7 +110,10 @@ Run commands from your Godot project root via `Tools/CutscenePipeline/blend2godo
 | `python Tools/CutscenePipeline/blend2godot.py doctor` | Verify Blender, Godot, `numpy`/`Pillow`, source `.blend`/`.mp4` files, `res://Assets/` refs, catalog sync, and writable staging |
 | `python Tools/CutscenePipeline/blend2godot.py list` | List cutscenes with frame counts, SHA-256 export cache state, `.tscn` size, reference frame count, and QA sheet status |
 | `python Tools/CutscenePipeline/blend2godot.py inspect <CutsceneId_or_blend>` | Inspect `.blend` armatures, canonical bone parity, actions, cameras, and materials as JSON |
-| `python Tools/CutscenePipeline/blend2godot.py convert <CutsceneId\|--all> [--qa] [--force] [--verbose]` | Export from Blender (cached by SHA-256), run Godot `--import`, and build `.tscn` scenes |
+| `python Tools/CutscenePipeline/blend2godot.py add <file.blend> [--id <CutsceneId>]` | Inspect a `.blend` and non-destructively register it in `manifests.json` and `CutsceneCatalog.gd` |
+| `python Tools/CutscenePipeline/blend2godot.py convert <CutsceneId\|file.blend\|--all> [--qa] [--force] [--verbose]` | Export from Blender (auto-registering drop-in `.blend` files, cached by SHA-256), run Godot `--import`, and build `.tscn` scenes |
+| `python Tools/CutscenePipeline/blend2godot.py watch <CutsceneId\|--all> [--interval 1.0]` | Watch `.blend` files and rules and auto-rebuild cutscenes on save |
+| `python Tools/CutscenePipeline/blend2godot.py report <CutsceneId\|--all> [--out path] [--open]` | Generate a self-contained HTML report with budget bars, Auto-Actors, Events, and QA wipe comparison |
 | `python Tools/CutscenePipeline/blend2godot.py build <CutsceneId\|--all> [--qa] [--verbose]` | Rebuild `.tscn` scenes from cached staging data without re-running Blender |
 | `python Tools/CutscenePipeline/blend2godot.py extract-refs <CutsceneId\|--all> [--force]` | Extract 1280x720 RGB reference PNGs from `.mp4` renders via Blender VSE |
 | `python Tools/CutscenePipeline/blend2godot.py qa <CutsceneId\|--all> [--verbose]` | Capture Godot OpenGL3 Compatibility frames and generate `MP4 \| Godot \| 1.5x Abs Diff` contact sheets with `EdgeIoU` and `MAE` |
@@ -189,10 +194,12 @@ All 10 shaders in `shaders/` target Godot 4.6 `GL Compatibility` (WebGL2-safe, n
 | Path | Contents |
 | :--- | :--- |
 | [install.py](install.py) | Installs or upgrades the toolkit inside a target Godot 4 project |
-| [GLOSSARY.md](GLOSSARY.md) | Canonical domain terminology (`Cutscene Scene Compiler`, `Cutscene Timeline`, `Cutscene Scene`) |
+| [GLOSSARY.md](GLOSSARY.md) | Canonical domain terminology (`Cutscene Scene Compiler`, `Cutscene Timeline`, `Cutscene Scene`, `Cutscene Event`, `Auto-Actor`) |
 | [examples/](examples/) | Day-0 sample generator (`generate_sample_blend.py`) |
 | [pipeline/](pipeline/) | Python CLI, Blender exporter, `CutsceneSceneCompiler` + thin CLI adapter, stage modules, QA diff/capture, profiler, and test suites |
 | [runtime/](runtime/) | `CutsceneController`, `CutsceneOverlay`, `CutsceneCatalog`, `CutsceneShading`, `CutsceneBoneRig`, and typed `Config/` resources |
+| [addons/blend2godot/](addons/blend2godot/) | Optional Godot 4.6 EditorPlugin bottom-panel dock with async CLI actions and `_live_reload.json` auto-reload |
+| [blender_addon/](blender_addon/) | Blender 4.3–5.1+ sidebar extension for timeline markers, preflight checks, and one-click export |
 | [debug/](debug/) | `CutsceneDebugLauncher.tscn` and `CutsceneDebugLauncher.gd` |
 | [shaders/](shaders/) | 10 `GL Compatibility` / WebGL2 `.gdshader` files |
 | [templates/](templates/) | Starter `manifests.example.json`, `material_rules.example.json`, `pipeline.local.example.json`, and `CutsceneCatalog.example.gd` |

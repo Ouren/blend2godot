@@ -1,5 +1,6 @@
 {
   "name": "blend2godot-cutscenes",
+  "version": "2.5.0",
   "description": "Blender-to-Godot 4 real-time 60 FPS cutscene conversion toolkit, GL Compatibility shaders, runtime controller, QA harness, and agent skills.",
   "author": "Ouren",
   "repository": "https://github.com/Ouren/blend2godot"

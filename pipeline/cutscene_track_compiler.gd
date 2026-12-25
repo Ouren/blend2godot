@@ -266,6 +266,17 @@ static func build_cameras(cam_meta: Dictionary, cams_dir: Node3D, root: Node3D, 
 		if rots.size() > 0:
 			var r0: Array = rots[0]
 			cam.quaternion = Quaternion(float(r0[0]), float(r0[1]), float(r0[2]), float(r0[3])).normalized()
+		var dof_v: Variant = data.get("dof", {})
+		if dof_v is Dictionary and bool((dof_v as Dictionary).get("enabled", false)):
+			var dof := dof_v as Dictionary
+			var ca := CameraAttributesPractical.new()
+			var fdist := maxf(float(dof.get("focus_distance", 10.0)), 0.1)
+			var fstop := maxf(float(dof.get("fstop", 2.8)), 0.7)
+			ca.dof_blur_far_enabled = true
+			ca.dof_blur_far_distance = fdist
+			ca.dof_blur_far_transition = maxf(fdist * 0.5, 1.0)
+			ca.dof_blur_amount = clampf(0.12 / fstop, 0.02, 0.25)
+			cam.attributes = ca
 		cams_dir.add_child(cam)
 		cam.owner = root
 		cam_nodes[str(raw_name)] = cam

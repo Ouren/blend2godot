@@ -27,6 +27,7 @@ import struct
 import subprocess
 import sys
 import time
+import webbrowser
 
 _PIPELINE_DIR = os.path.dirname(os.path.abspath(__file__))
 if _PIPELINE_DIR not in sys.path:
@@ -368,13 +369,13 @@ def cmd_list():
         print(f"{cid:<18} {blend_name:<32} {frames_s:<14} {cache_s:<8} {scene_s:<10} {ref_cnt:>5} {sheet_s:<5}")
 
 
-def cmd_inspect(target: str):
+def cmd_inspect(target: str) -> dict:
     manifests = load_manifests()
     if target in manifests:
         blend_path = os.path.join(DATA_DIR, manifests[target]["blend"])
         inspect_arg = target
     else:
-        blend_path = target if os.path.isabs(target) else os.path.join(DATA_DIR, target)
+        blend_path = target if os.path.isfile(target) else (target if os.path.isabs(target) else os.path.join(DATA_DIR, target))
         inspect_arg = os.path.splitext(os.path.basename(blend_path))[0]
     if not os.path.exists(blend_path):
         raise SystemExit(f"Missing .blend file: {blend_path}")
@@ -389,6 +390,103 @@ def cmd_inspect(target: str):
         raise SystemExit("Did not receive INSPECT_JSON output from Blender.")
     data = json.loads(m.group(1))
     print(json.dumps(data, indent=2))
+    return data
+
+
+def _sanitize_cutscene_id(raw: str) -> str:
+    cid = re.sub(r"[^A-Za-z0-9_]+", "_", str(raw or "").strip()).strip("_")
+    return cid or "Cutscene"
+
+
+def register_blend_cutscene(
+    blend_path: str,
+    inspect_report: dict,
+    manifests_path: str,
+    catalog_path: str,
+    data_dir: str,
+    cutscene_id: str = "",
+    refresh_manifest: bool = False,
+) -> str:
+    """Non-destructively register a .blend file in manifests.json and CutsceneCatalog.gd."""
+    blend_abs = os.path.abspath(blend_path)
+    stem = os.path.splitext(os.path.basename(blend_abs))[0]
+    cid = _sanitize_cutscene_id(cutscene_id or stem)
+    label = cid.replace("_", " ").strip()
+
+    try:
+        data_abs = os.path.abspath(data_dir)
+        common = os.path.commonpath([blend_abs, data_abs])
+        if os.path.normcase(common) == os.path.normcase(data_abs):
+            blend_val = os.path.relpath(blend_abs, data_abs).replace("\\", "/")
+        else:
+            blend_val = blend_abs.replace("\\", "/")
+    except ValueError:
+        blend_val = blend_abs.replace("\\", "/")
+
+    manifests = {}
+    if os.path.isfile(manifests_path):
+        with open(manifests_path, "r", encoding="utf-8") as f:
+            manifests = json.load(f) or {}
+
+    if cid not in manifests or refresh_manifest:
+        manifests[cid] = {
+            "blend": blend_val,
+            "mp4": "",
+            "fps": float(inspect_report.get("fps", 30.0)),
+            "frame_start": int(inspect_report.get("frame_start", 1)),
+            "frame_end": int(inspect_report.get("frame_end", 30)),
+            "exclude_collections": [],
+            "sky_texture": "",
+            "sky_bake": {
+                "enabled": False,
+                "preset": "none",
+                "dense_intro_frames": 0,
+                "speedline_mask_until": 0.0,
+                "percentile": 50.0,
+            },
+            "world_bg_color": inspect_report.get("world_bg_color", [0.16, 0.20, 0.28]),
+            "ambient_energy": float(inspect_report.get("ambient_energy", 0.45)),
+            "fade_objects": [],
+            "actors": {},
+        }
+        os.makedirs(os.path.dirname(os.path.abspath(manifests_path)), exist_ok=True)
+        with open(manifests_path, "w", encoding="utf-8") as f:
+            json.dump(manifests, f, indent=2)
+            f.write("\n")
+
+    if os.path.isfile(catalog_path):
+        with open(catalog_path, "r", encoding="utf-8") as cf:
+            cat_txt = cf.read()
+        if not re.search(rf'"id"\s*:\s*"{re.escape(cid)}"', cat_txt):
+            entry_line = f'\t{{"id": "{cid}", "label": "{label}", "scene_path": "res://Cutscenes/Scenes/{cid}.tscn"}},'
+            m_arr = re.search(r"(const\s+_ENTRIES\s*:\s*Array\[Dictionary\]\s*=\s*\[)(.*?)(\n\])", cat_txt, re.S)
+            if m_arr:
+                body = m_arr.group(2).rstrip()
+                new_body = f"{body}\n{entry_line}" if body else f"\n{entry_line}"
+                cat_txt = cat_txt[:m_arr.start(2)] + new_body + cat_txt[m_arr.end(2):]
+                with open(catalog_path, "w", encoding="utf-8") as f:
+                    f.write(cat_txt)
+    return cid
+
+
+def cmd_add_blend(blend_arg: str, cutscene_id: str = "", refresh_manifest: bool = False) -> str:
+    blend_path = blend_arg if os.path.isfile(blend_arg) else (blend_arg if os.path.isabs(blend_arg) else os.path.join(DATA_DIR, blend_arg))
+    if not os.path.isfile(blend_path):
+        raise SystemExit(f"Missing .blend file: {blend_path}")
+    print(f"=== INSPECTING DROP-IN BLEND: {blend_path} ===")
+    report = cmd_inspect(blend_path)
+    cat_path = os.path.join(REPO_ROOT, "Cutscenes", "Runtime", "CutsceneCatalog.gd")
+    cid = register_blend_cutscene(
+        blend_path,
+        report,
+        MANIFEST_PATH,
+        cat_path,
+        DATA_DIR,
+        cutscene_id=cutscene_id,
+        refresh_manifest=refresh_manifest,
+    )
+    print(f"REGISTERED {cid} -> manifests.json & CutsceneCatalog.gd")
+    return cid
 
 
 def cmd_extract_refs(cids: list, force: bool = False):
@@ -761,6 +859,74 @@ def cmd_verify_web(verbose: bool = False):
             os.remove(tmp_pck)
 
 
+def _stat_sig(path: str) -> tuple:
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return (0, 0)
+
+
+def _write_live_reload_marker(cids: list) -> str:
+    os.makedirs(STAGING_ROOT, exist_ok=True)
+    marker_path = os.path.join(STAGING_ROOT, "_live_reload.json")
+    with open(marker_path, "w", encoding="utf-8") as f:
+        json.dump({"updated_at": time.time(), "cutscenes": list(cids)}, f, indent=2)
+    return marker_path
+
+
+def cmd_watch(cids: list, interval: float = 1.0, once: bool = False) -> None:
+    manifests = load_manifests()
+    blend_paths = {cid: os.path.join(DATA_DIR, manifests[cid]["blend"]) for cid in cids}
+    watch_blends = {cid: _stat_sig(p) for cid, p in blend_paths.items()}
+    watch_rules = _stat_sig(MATERIAL_RULES_PATH)
+    watch_mf = _stat_sig(MANIFEST_PATH)
+    print(f"=== WATCHING {len(cids)} CUTSCENE(S): {', '.join(cids)} (Ctrl+C to stop) ===")
+    if once:
+        print("Watch check (once): OK")
+        return
+    try:
+        while True:
+            time.sleep(max(0.2, interval))
+            dirty_blends = []
+            for cid, p in blend_paths.items():
+                sig = _stat_sig(p)
+                if sig != watch_blends[cid] and sig != (0, 0):
+                    dirty_blends.append(cid)
+            rules_sig = _stat_sig(MATERIAL_RULES_PATH)
+            mf_sig = _stat_sig(MANIFEST_PATH)
+            rules_changed = (rules_sig != watch_rules and rules_sig != (0, 0))
+            mf_changed = (mf_sig != watch_mf and mf_sig != (0, 0))
+            if not dirty_blends and not rules_changed and not mf_changed:
+                continue
+            # Brief debounce so Blender finishes writing .blend
+            time.sleep(0.35)
+            for cid in dirty_blends:
+                watch_blends[cid] = _stat_sig(blend_paths[cid])
+            watch_rules = _stat_sig(MATERIAL_RULES_PATH)
+            watch_mf = _stat_sig(MANIFEST_PATH)
+            if dirty_blends or mf_changed:
+                targets = cids if mf_changed else dirty_blends
+                cmd_convert(targets, do_qa=False, force=False, verbose=False)
+                _write_live_reload_marker(targets)
+            elif rules_changed:
+                cmd_build(cids, do_qa=False, verbose=False)
+                _write_live_reload_marker(cids)
+    except KeyboardInterrupt:
+        print("\nWatch stopped.")
+
+
+def cmd_report(cids: list, out_path: str = "", open_browser: bool = False) -> str:
+    import generate_report
+    manifests = load_manifests()
+    target = out_path or os.path.join(STAGING_ROOT, "cutscene_report.html")
+    saved = generate_report.generate_html_report(cids, REPO_ROOT, STAGING_ROOT, manifests, target)
+    print(f"REPORT GENERATED: {saved}")
+    if open_browser:
+        webbrowser.open(pathlib.Path(saved).as_uri())
+    return saved
+
+
 def main():
     parser = argparse.ArgumentParser(description="blend2godot cutscene pipeline CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -771,12 +937,18 @@ def main():
     p_insp = sub.add_parser("inspect", help="Inspect rig/actions/materials in a .blend or CutsceneId")
     p_insp.add_argument("target")
 
+    p_add = sub.add_parser("add", help="Register a .blend file in manifests.json and CutsceneCatalog.gd")
+    p_add.add_argument("blend_file")
+    p_add.add_argument("--id", dest="cutscene_id", default="", help="Optional CutsceneId override")
+    p_add.add_argument("--refresh-manifest", action="store_true", help="Overwrite existing manifest entry timing/world metadata")
+
     p_conv = sub.add_parser("convert", help="Export from Blender, import animlibs, and build Godot scenes")
-    p_conv.add_argument("target", nargs="?", default="", help="CutsceneId")
+    p_conv.add_argument("target", nargs="?", default="", help="CutsceneId or path to a .blend file")
     p_conv.add_argument("--all", action="store_true", help="Convert all cutscenes in manifests.json")
     p_conv.add_argument("--qa", action="store_true", help="Run OpenGL3 QA frame capture and diff")
     p_conv.add_argument("--force", action="store_true", help="Ignore SHA-256 export cache")
     p_conv.add_argument("--verbose", action="store_true", help="Show full unfiltered Godot build output")
+    p_conv.add_argument("--refresh-manifest", action="store_true", help="Refresh manifest entry when converting a .blend directly")
 
     p_bld = sub.add_parser("build", help="Rebuild Godot scenes directly from cached staging exports")
     p_bld.add_argument("target", nargs="?", default="", help="CutsceneId")
@@ -813,6 +985,18 @@ def main():
     p_sky.add_argument("--all", action="store_true", help="Bake skies for all supported atmospheric cutscenes")
     p_sky.add_argument("--force", action="store_true", help="Force re-extraction of dense MP4 frames")
 
+    p_watch = sub.add_parser("watch", help="Watch .blend files and rules and auto-rebuild cutscenes on save")
+    p_watch.add_argument("target", nargs="?", default="", help="CutsceneId")
+    p_watch.add_argument("--all", action="store_true", help="Watch all cutscenes in manifests.json")
+    p_watch.add_argument("--interval", type=float, default=1.0, help="Polling interval in seconds")
+    p_watch.add_argument("--once", action="store_true", help="Check watch setup once and exit")
+
+    p_rep = sub.add_parser("report", help="Generate a self-contained HTML cutscene report")
+    p_rep.add_argument("target", nargs="?", default="", help="CutsceneId")
+    p_rep.add_argument("--all", action="store_true", help="Include all cutscenes in manifests.json")
+    p_rep.add_argument("--out", default="", help="Output HTML file path")
+    p_rep.add_argument("--open", action="store_true", help="Open report in default browser")
+
     args = parser.parse_args()
     manifests = load_manifests()
 
@@ -822,9 +1006,15 @@ def main():
         cmd_list()
     elif args.cmd == "inspect":
         cmd_inspect(args.target)
+    elif args.cmd == "add":
+        cmd_add_blend(args.blend_file, cutscene_id=args.cutscene_id, refresh_manifest=args.refresh_manifest)
     elif args.cmd == "convert":
-        cids = resolve_cutscene_ids(args.target, args.all, manifests)
-        cmd_convert(cids, args.qa, args.force, verbose=args.verbose)
+        if args.target and args.target.lower().endswith(".blend") and not args.all:
+            cid = cmd_add_blend(args.target, refresh_manifest=args.refresh_manifest)
+            cmd_convert([cid], args.qa, args.force, verbose=args.verbose)
+        else:
+            cids = resolve_cutscene_ids(args.target, args.all, manifests)
+            cmd_convert(cids, args.qa, args.force, verbose=args.verbose)
     elif args.cmd == "build":
         cids = resolve_cutscene_ids(args.target, args.all, manifests)
         cmd_build(cids, do_qa=args.qa, verbose=args.verbose)
@@ -849,6 +1039,12 @@ def main():
         else:
             cids = resolve_cutscene_ids(args.target, False, manifests)
         cmd_bake_skies(cids, force=args.force)
+    elif args.cmd == "watch":
+        cids = resolve_cutscene_ids(args.target, args.all if (args.all or not args.target) else False, manifests)
+        cmd_watch(cids, interval=args.interval, once=args.once)
+    elif args.cmd == "report":
+        cids = resolve_cutscene_ids(args.target, args.all if (args.all or not args.target) else False, manifests)
+        cmd_report(cids, out_path=args.out, open_browser=args.open)
 
 
 if __name__ == "__main__":

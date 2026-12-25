@@ -29,6 +29,9 @@ Paths and tool binaries are resolved in `Tools/CutscenePipeline/pipeline_config.
    ```
 3. Automatic OS discovery (default data dir: `<project>/CutsceneData`).
 
+- `addons/blend2godot/` provides an optional Godot 4.6 bottom-panel dock (`Project Settings -> Plugins -> blend2godot`) that invokes `blend2godot.py` asynchronously and polls `<staging>/_live_reload.json`.
+- `blender_addon/blend2godot_bridge.py` provides a Blender 4.3-5.1+ N-panel for `SUBTITLE:`, `SHAKE:`, and `EVENT:` marker authoring, missing-texture preflight checks, and one-click export.
+
 `blend2godot.py` isolates Godot user data under `<staging>/godot_user` via `APPDATA`/`LOCALAPPDATA` and `XDG_DATA_HOME`/`XDG_CONFIG_HOME`/`XDG_CACHE_HOME`.
 
 ---
@@ -40,7 +43,10 @@ Paths and tool binaries are resolved in `Tools/CutscenePipeline/pipeline_config.
 | `python Tools/CutscenePipeline/blend2godot.py doctor` | Verify Blender, Godot, `PIL`/`numpy`, source `.blend`/`.mp4` files, referenced `res://Assets/...` files, and writable staging |
 | `python Tools/CutscenePipeline/blend2godot.py list` | Show all cutscenes with frame count, Blender cache state (`HIT`/`STALE`/`MISSING`), `.tscn` size, ref frame count, and contact sheet status |
 | `python Tools/CutscenePipeline/blend2godot.py inspect <CutsceneId_or_blend>` | Dump `.blend` rigs, actions, cameras, lights, materials, and GeoNodes JSON |
-| `python Tools/CutscenePipeline/blend2godot.py convert <CutsceneId\|--all> [--qa] [--force] [--verbose]` | Export from Blender (cached by SHA-256), import `.glb` AnimationLibraries, and build `.tscn` scenes |
+| `python Tools/CutscenePipeline/blend2godot.py add <file.blend> [--id <CutsceneId>]` | Inspect a `.blend` and register it in `manifests.json` and `CutsceneCatalog.gd` |
+| `python Tools/CutscenePipeline/blend2godot.py convert <CutsceneId\|file.blend\|--all> [--qa] [--force] [--verbose]` | Export from Blender (auto-registering drop-in `.blend` files, cached by SHA-256), import `.glb` AnimationLibraries, and build `.tscn` scenes |
+| `python Tools/CutscenePipeline/blend2godot.py watch <CutsceneId\|--all> [--interval 1.0]` | Watch `.blend` files and rules and auto-rebuild cutscenes on save |
+| `python Tools/CutscenePipeline/blend2godot.py report <CutsceneId\|--all> [--out path] [--open]` | Generate a self-contained HTML report with budgets, Auto-Actors, Events, and QA wipe comparison |
 | `python Tools/CutscenePipeline/blend2godot.py build <CutsceneId\|--all> [--qa] [--verbose]` | Fast Godot-only `.tscn` rebuild from cached staging data (skips Blender export) |
 | `python Tools/CutscenePipeline/blend2godot.py extract-refs <CutsceneId\|--all> [--force]` | Extract 1280x720 MP4 reference PNG frames via Blender VSE |
 | `python Tools/CutscenePipeline/blend2godot.py qa <CutsceneId\|--all> [--verbose]` | Capture Godot GL Compatibility frames and generate side-by-side contact sheets with Edge IoU & MAE metrics |

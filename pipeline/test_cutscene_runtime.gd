@@ -432,6 +432,16 @@ func _test_deep_module_seams() -> void:
 	_check(is_equal_approx(float(c_low["power"]), 4.2) and is_equal_approx(float(c_low["threshold"]), 0.62) and is_equal_approx(float(c_low["strength"]), 0.8), "Seam/Shading_rim_low")
 	_check(is_equal_approx(float(c_mid["power"]), 6.0) and is_equal_approx(float(c_mid["threshold"]), 0.78) and is_equal_approx(float(c_mid["strength"]), 0.36), "Seam/Shading_rim_mid")
 	_check(is_equal_approx(float(c_high["power"]), 7.5) and is_equal_approx(float(c_high["threshold"]), 0.78) and is_equal_approx(float(c_high["strength"]), 0.36), "Seam/Shading_rim_high")
+	var toon_mat_chk := CutsceneShadingScript.make_toon_material("", null, Color(0.2, 0.4, 0.6, 1.0), false)
+	_check(toon_mat_chk.get_shader_parameter(&"shadow_color") is Vector4 and toon_mat_chk.get_shader_parameter(&"rim_color") is Vector4, "Seam/Shading_vector4_uniforms")
+	if ResourceLoader.exists("res://addons/blend2godot/cutscene_dock.gd"):
+		var dock_scr := ResourceLoader.load("res://addons/blend2godot/cutscene_dock.gd") as Script
+		var dock_ok := dock_scr != null
+		if dock_ok:
+			var dock_inst: Control = dock_scr.new() as Control
+			dock_inst.call("cleanup")
+			dock_inst.free()
+		_check(dock_ok, "Seam/Addon_dock_loads_cleanly")
 
 	# 2b. Shared static helpers still called directly by bake_* and animlib post-import scripts
 	var rules := CutsceneMaterialCompiler.load_rules()
@@ -677,6 +687,7 @@ func _test_scene_compiler_seam() -> void:
 					"pos": [[0.0, 2.0, 6.0], [0.0, 2.0, 4.0]],
 					"rot": [[0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]],
 					"fov": [45.0, 45.0],
+					"dof": {"enabled": true, "focus_distance": 6.0, "fstop": 2.8},
 				},
 			},
 			"cuts": [{"time": 0.0, "camera": "MainCam"}],
@@ -686,6 +697,11 @@ func _test_scene_compiler_seam() -> void:
 		"materials": {
 			"Mat_FadePBR": {"opacity_track": [[0.0, 1.0], [1.0, 0.25]]},
 		},
+		"events": [
+			{"time": 0.0, "name": "subtitle", "kind": "subtitle", "payload": {"speaker": "Guide", "text": "Hello!", "duration": 0.8}},
+			{"time": 0.5, "name": "beat", "kind": "signal", "payload": {"power": 5}},
+			{"time": 0.5, "name": "shake", "kind": "shake", "payload": {"intensity": 0.8, "duration": 0.4}},
+		],
 	}
 
 	# 1. Positive end-to-end synthetic compile + live CutsceneController verification
@@ -733,8 +749,80 @@ func _test_scene_compiler_seam() -> void:
 		var out_fade_mat := out_fade.get_surface_override_material(0) as StandardMaterial3D if out_fade != null else null
 		_check(out_fade_mat != null and out_fade_mat.albedo_color.a < 0.45 and is_equal_approx(out_fade_mat.albedo_color.r, 0.2), "Compiler/synth_pbr_alpha_track")
 
+		# Events & subtitles runtime contract
+		var sub_active := ctrl.get_active_subtitle(0.3)
+		_check(str(sub_active.get("speaker", "")) == "Guide" and str(sub_active.get("text", "")) == "Hello!", "Events/active_subtitle_inside_window")
+		_check(ctrl.get_active_subtitle(1.2).is_empty(), "Events/active_subtitle_outside_window")
+
+		var received_events: Array[String] = []
+		var received_subs: Array[String] = []
+		ctrl.cutscene_event.connect(func(ev_n: String, _p: Dictionary) -> void: received_events.append(ev_n))
+		ctrl.subtitle_changed.connect(func(sp: String, tx: String, _d: float) -> void: received_subs.append("%s:%s" % [sp, tx]))
+		ctrl.start_playback()
+		if ctrl.is_prewarming():
+			ctrl.seek_deterministic(0.0)
+			ctrl.resume_playback()
+		ctrl.step_playback(0.05)
+		ctrl.step_playback(0.05)
+		_check(received_events.size() == 1 and received_events[0] == "subtitle", "Events/fires_subtitle_once")
+		_check(received_subs.size() == 1 and received_subs[0] == "Guide:Hello!", "Events/emits_subtitle_changed")
+		ctrl.set_paused(true)
+		ctrl.set_paused(false)
+		ctrl.resume_playback()
+		_check(received_events.size() == 1, "Events/resume_does_not_double_fire")
+		for _st_i in 12:
+			ctrl.step_playback(0.05)
+		_check(received_events.size() >= 2 and received_events.has("beat") and received_events.has("shake"), "Events/fires_signal_at_time", "got=%s" % str(received_events))
+		var ev_count_before := received_events.size()
+		ctrl.seek_deterministic(0.0)
+		ctrl.resume_playback()
+		_check(received_events.size() == ev_count_before + 1, "Events/seek_zero_resets_events", "count=%d" % received_events.size())
+
+		# Camera DoF, deterministic SHAKE:, and event jump helpers
+		var main_cam := ctrl.get_node_or_null("Cameras/MainCam") as Camera3D
+		_check(main_cam != null and main_cam.attributes is CameraAttributesPractical and (main_cam.attributes as CameraAttributesPractical).dof_blur_far_enabled, "Camera/dof_attributes_applied")
+		_check(ctrl.get_active_camera_shake(0.1) == Vector2.ZERO, "Shake/zero_before_window")
+		var sh1 := ctrl.get_active_camera_shake(0.6)
+		var sh2 := ctrl.get_active_camera_shake(0.6)
+		_check(sh1.length() > 0.001 and sh1 == sh2, "Shake/deterministic_in_window", "sh=%s" % str(sh1))
+		_check(ctrl.get_active_camera_shake(1.1) == Vector2.ZERO, "Shake/zero_after_window")
+		ctrl.qa_mode = false
+		ctrl.seek_deterministic(0.6)
+		_check(main_cam != null and Vector2(main_cam.h_offset, main_cam.v_offset).length() > 0.001, "Shake/applies_camera_offset")
+		ctrl.seek_deterministic(1.1)
+		_check(main_cam != null and is_zero_approx(main_cam.h_offset) and is_zero_approx(main_cam.v_offset), "Shake/resets_camera_offset")
+		_check(ctrl.get_events().size() == 3, "Events/get_events_count")
+		_check(ctrl.jump_to_event("beat") and absf(ctrl.get_current_time() - 0.5) < 0.01, "Events/jump_to_event_found")
+		_check(not ctrl.jump_to_event("does_not_exist"), "Events/jump_to_event_missing")
+
 		ctrl.cleanup_and_free()
 		await process_frame
+
+		# Overlay event forwarding & subtitle panel lifecycle
+		var ov_ps2 := load("res://Cutscenes/Runtime/CutsceneOverlay.tscn") as PackedScene
+		if ov_ps2 != null:
+			var ov2 := ov_ps2.instantiate() as CutsceneOverlay
+			get_root().add_child(ov2)
+			var ov_evs: Array[String] = []
+			ov2.cutscene_event.connect(func(ev_n: String, _p: Dictionary) -> void: ov_evs.append(ev_n))
+			_check(ov2.play_cutscene(ok_res.scene_path, "Synth_01"), "Overlay/plays_synth_scene")
+			var ov_ctrl := ov2.get_controller()
+			if ov_ctrl != null and ov_ctrl.is_prewarming():
+				ov_ctrl.seek_deterministic(0.0)
+				ov_ctrl.resume_playback()
+			var sub_panel := ov2.get_node_or_null("SubtitlePanel") as Control
+			_check(sub_panel != null and sub_panel.visible, "Overlay/subtitle_panel_visible")
+			_check(ov_evs.size() >= 1 and ov_evs[0] == "subtitle", "Overlay/forwards_cutscene_event")
+			ov2.set_letterbox(0.1)
+			var lb_top := ov2.get_node_or_null("LetterboxTop") as ColorRect
+			var lb_bot := ov2.get_node_or_null("LetterboxBottom") as ColorRect
+			_check(lb_top != null and lb_bot != null and lb_top.visible and lb_bot.visible and is_equal_approx(lb_top.anchor_bottom, 0.1) and is_equal_approx(lb_bot.anchor_top, 0.9), "Overlay/letterbox_enable")
+			ov2.set_letterbox(0.0)
+			_check(lb_top != null and lb_bot != null and not lb_top.visible and not lb_bot.visible, "Overlay/letterbox_disable")
+			ov2.clear_cutscene()
+			_check(sub_panel != null and not sub_panel.visible, "Overlay/subtitle_panel_clears")
+			ov2.free()
+			await process_frame
 
 	# 2. Negative spec validation (empty timeline + mutually exclusive props)
 	var empty_spec := CutsceneSceneCompiler.CompileSpec.new()

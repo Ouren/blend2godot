@@ -14,7 +14,7 @@ Convert authored `.blend` timelines into deterministic, video-free `CutsceneCont
 ## Workflow
 
 1. **Bootstrap and preflight** (if `Tools/CutscenePipeline/blend2godot.py` is absent in the target project):
-   - Install via `python <kit>/install.py --target <project_root>`.
+   - Install via `python <kit>/install.py --target <project_root>` (also installs `addons/blend2godot/`; pass `--no-addon` to skip). For Blender authoring, install `blender_addon/blend2godot_bridge.py` in Blender 4.3-5.1+.
    - Configure `Tools/CutscenePipeline/pipeline.local.json` (`data_dir`, `staging_dir`, `blender_exe`, `godot_console_exe`, `godot_gui_exe`) and add `Tools/*,*.mp4,*.blend,*.json` to the Web export `exclude_filter` in `export_presets.cfg`.
    - Run `python Tools/CutscenePipeline/blend2godot.py doctor`. Criterion: every tool, directory, and `res://Assets/` check reports PASS.
 

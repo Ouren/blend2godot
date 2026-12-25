@@ -35,7 +35,10 @@ ENSURE_DIRS = (
 )
 
 
-def install_kit(target: pathlib.Path, upgrade: bool = False, dry_run: bool = False) -> dict:
+ADDON_COPY = (pathlib.Path("addons") / "blend2godot", pathlib.Path("addons") / "blend2godot")
+
+
+def install_kit(target: pathlib.Path, upgrade: bool = False, dry_run: bool = False, with_addon: bool = True) -> dict:
     target = target.resolve()
     if not target.is_dir():
         raise SystemExit(f"Target directory does not exist: {target}")
@@ -60,6 +63,19 @@ def install_kit(target: pathlib.Path, upgrade: bool = False, dry_run: bool = Fal
                 shutil.copy2(src_file, dst_file)
             copied += 1
 
+    if with_addon:
+        addon_src = KIT_ROOT / ADDON_COPY[0]
+        if addon_src.is_dir():
+            for src_file in sorted(addon_src.rglob("*")):
+                if not src_file.is_file() or "__pycache__" in src_file.parts:
+                    continue
+                rel_inside = src_file.relative_to(addon_src)
+                dst_file = target / ADDON_COPY[1] / rel_inside
+                if not dry_run:
+                    dst_file.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(src_file, dst_file)
+                copied += 1
+
     for src_rel, dst_rel in STARTER_TEMPLATES:
         src_file = KIT_ROOT / src_rel
         dst_file = target / dst_rel
@@ -83,9 +99,10 @@ def main() -> None:
     parser.add_argument("--target", required=True, help="Path to target Godot 4 project root (containing project.godot)")
     parser.add_argument("--upgrade", action="store_true", help="Preserve existing CutsceneCatalog.gd, manifests.json, and material_rules.json")
     parser.add_argument("--dry-run", action="store_true", help="Print actions without modifying files")
+    parser.add_argument("--no-addon", action="store_true", help="Skip installing the Godot editor plugin under addons/blend2godot/")
     args = parser.parse_args()
 
-    res = install_kit(pathlib.Path(args.target), upgrade=args.upgrade, dry_run=args.dry_run)
+    res = install_kit(pathlib.Path(args.target), upgrade=args.upgrade, dry_run=args.dry_run, with_addon=not args.no_addon)
     mode = "DRY-RUN " if res["dry_run"] else ""
     print(f"{mode}Installed blend2godot-cutscenes -> {res['target']} (copied={res['copied']}, preserved={res['skipped']})")
     print("\nNext steps inside your Godot project:")
@@ -93,7 +110,9 @@ def main() -> None:
     print("  2. Exclude 'Tools/*,*.mp4,*.blend,*.json,Cutscenes/Animations/*.glb' in export_presets.cfg (Web preset exclude_filter)")
     print("  3. Run: python Tools/CutscenePipeline/blend2godot.py doctor")
     print("  4. Inspect .blend files: python Tools/CutscenePipeline/blend2godot.py inspect MyScene.blend")
-    print("  5. Edit manifests.json, material_rules.json, CutsceneCatalog.gd, then run: python Tools/CutscenePipeline/blend2godot.py convert --all --qa")
+    print("  5. Convert a .blend: python Tools/CutscenePipeline/blend2godot.py convert MyScene.blend")
+    if not args.no_addon:
+        print("  6. Optional: enable Project Settings -> Plugins -> blend2godot in the Godot editor")
 
 
 if __name__ == "__main__":
